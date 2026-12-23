@@ -1,0 +1,9 @@
+node_modules/
+models/
+.env
+.env.*
+*.log
+
+# Character artwork: kept out while the repo is public (rights unclear)
+ui/cleo.png
+ui/tray.png

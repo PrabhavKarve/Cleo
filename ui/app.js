@@ -10,6 +10,8 @@ let clip = 0;
 const pending = new Map();  // clip id -> { turn, text, mood } waiting for audio
 let idleTimer;
 let replying = false;
+let shown = null;            // folder contents or search results to display
+let approval = null;         // the question she is waiting on, if any
 
 cleo.getArt().then((bytes) => Character.mount($('cleo'), bytes));
 Character.setMouthSource(Speech.mouth);
@@ -35,6 +37,14 @@ function show(text, waiting = false) {
       for (const line of part.split(/\n+/)) if (line.trim()) addLine(box, line.trim());
     }
   });
+  if (shown) {
+    const ol = document.createElement('ol');
+    const add = (t, note) => { const li = document.createElement('li'); li.textContent = t; if (note) li.className = 'note'; ol.append(li); };
+    add(shown.title, true);
+    shown.items.forEach((t) => add(t));
+    if (shown.more > 0) add(`…and ${shown.more} more`, true);
+    box.append(ol);
+  }
   if (waiting) {
     if (box.lastChild?.tagName !== 'P') addLine(box, '');
     box.lastChild.firstChild.classList.add('waiting');
@@ -93,6 +103,7 @@ function silence() {
   cleo.stop(); cleo.hush(); Speech.stop();
   pending.clear();
   replying = false;
+  closeApproval();
   clearTimeout(idleTimer);
 }
 
@@ -113,7 +124,7 @@ function settle() {
 function speakLine(line) { // a line from the app itself, not the model
   silence();
   turn++;
-  raw = line; spokenTo = 0;
+  raw = line; spokenTo = 0; shown = null;
   show(visible(raw));
   speakReady(true);
   settle();
@@ -128,6 +139,8 @@ cleo.onReply((m) => {
     speakReady(false);
     return;
   }
+  if (m.type === 'status') { if (!visible(raw).trim()) show(m.text, true); return; }
+  if (m.type === 'list') { shown = m.list; if (visible(raw).trim()) show(visible(raw), true); return; }
   replying = false;
   if (m.stopped) return;
   if (m.error) { speakLine(`[sad] ${m.error}`); if (m.needsKey) openSettings(); return; }
@@ -156,6 +169,39 @@ cleo.onVoice((m) => {
   }
 });
 
+// ---------- asking permission ----------
+cleo.onApproval((m) => {
+  if (!replying) { cleo.answerApproval(m.id, false); return; }
+  approval = m;
+  $('approvalTitle').textContent = m.title;
+  $('approvalDetail').textContent = m.detail;
+  $('allow').textContent = `Yes, ${m.verb || 'open'} it`;
+  $('settings').hidden = true; textBox(false);
+  $('approval').hidden = false;
+  $('deny').focus();
+  show(m.say, false);
+  say(m.say);
+});
+function closeApproval() { approval = null; $('approval').hidden = true; }
+function answerApproval(ok) {
+  if (!approval) return;
+  cleo.answerApproval(approval.id, ok);
+  closeApproval();
+  hushOnly();
+  show(visible(raw), true);
+}
+function hushOnly() { stopListening(); cleo.hush(); Speech.stop(); pending.clear(); }
+// Only a clear yes counts; anything else is asked again.
+function answerInWords(text) {
+  const t = text.toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\b(cleo|clio|please|thanks|thank you)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const doIt = `${approval.verb || 'open'} it`; // "open it" must not approve closing
+  if (t === doIt || t === `yes ${doIt}` || /^(yes|yeah|yep|yup|sure|go ahead|do it|yes (yes|sure|go ahead|do it))$/.test(t)) answerApproval(true);
+  else if (/^(no|nope|nah|don't|do not|cancel|stop|never mind)\b/.test(t)) answerApproval(false);
+  else { hushOnly(); const line = 'I need a clear yes or no for that one.'; show(line); say(line); }
+}
+$('allow').addEventListener('click', () => answerApproval(true));
+$('deny').addEventListener('click', () => answerApproval(false));
+
 // ---------- listening ----------
 let hearing = 0; // id of the current recording; 0 when idle
 let heardId = 0;
@@ -168,10 +214,12 @@ function stopListening() {
 }
 async function listen() {
   if (Mic.active) { Mic.done(); return; } // second press: I'm finished talking
-  silence();
-  turn++;
-  $('settings').hidden = true; $('bubble').hidden = true;
-  Character.setMood('neutral');
+  if (approval) hushOnly(); // answering her question, so keep it open
+  else { // keep her last words on screen while the user answers
+    silence(); turn++; Character.setMood('neutral');
+    if (visible(raw).trim()) show(visible(raw)); else $('bubble').hidden = true;
+  }
+  $('settings').hidden = true;
   const id = hearing = ++heardId;
   $('mic').classList.add('on');
   hint('Listening…');
@@ -179,7 +227,7 @@ async function listen() {
     const samples = await Mic.listen((level) => $('mic').style.setProperty('--level', level));
     if (hearing !== id) return;
     $('mic').classList.remove('on');
-    if (!samples) { stopListening(); return; }
+    if (!samples) { stopListening(); if (!approval) settle(); return; }
     hint('Got it…');
     Character.setMood('thinking');
     cleo.transcribe(id, samples);
@@ -192,15 +240,40 @@ async function listen() {
   }
 }
 cleo.onHearing((m) => {
+  if (m.type === 'error' && m.id === undefined) Wake.failed();
+  if (Wake.heard(m)) return;
   if (!hearing) return;
   if (m.type === 'loading') { if (!Mic.active) hint(`Downloading ears… ${m.percent}%`); return; }
   if (m.id !== undefined && m.id !== hearing) return;
   if (m.type === 'error') speakLine("[sad] My ears glitched. Say that again, or type it?");
   else if (m.text) ask(m.text, true);
+  else if (approval) answerInWords('');
   else speakLine("[thinking] I didn't catch that. One more time?");
 });
 $('mic').addEventListener('click', listen);
-$('query').addEventListener('input', () => { if (hearing) stopListening(); }); // typing wins
+
+// ---------- "Hey Cleo" ----------
+function useWake(on) { $('mic').classList.toggle('wake', on); Wake.enable(on); }
+Wake.setup({
+  transcribe: (id, samples, warm) => cleo.transcribe(id, samples, warm),
+  blocked: () => Mic.active || hearing > 0 || Speech.busy || pending.size > 0,
+  onLevel: (level) => $('mic').style.setProperty('--level', level),
+  onWake() {
+    cleo.appear();
+    if (approval) hushOnly();
+    else { silence(); turn++; Character.setMood('neutral'); if (visible(raw).trim()) show(visible(raw)); else $('bubble').hidden = true; }
+    $('settings').hidden = true;
+    $('mic').classList.add('on');
+    hint('Listening…');
+  },
+  onCommand(text) {
+    stopListening();
+    if (!approval && /^\W*(stop|cancel|never ?mind|be quiet|shut up)\W*$/i.test(text)) dismiss();
+    else ask(text, true);
+  },
+  onGiveUp() { stopListening(); if (!approval) settle(); },
+});
+$('query').addEventListener('input', () => { if (hearing || $('mic').classList.contains('on')) { Wake.reset(); stopListening(); if (!approval) settle(); } }); // typing wins
 cleo.onListen(listen);
 
 // ---------- text box, only when wanted ----------
@@ -222,17 +295,18 @@ $('ask').addEventListener('submit', (e) => {
   if (text) ask(text);
 });
 function ask(text, spoken = false) {
+  if (approval) { textBox(false); answerInWords(text); return; }
   $('query').value = '';
   $('settings').hidden = true;
   silence();
-  raw = ''; spokenTo = 0; replying = true;
+  raw = ''; spokenTo = 0; replying = true; shown = null;
   Character.setMood('thinking');
   show(spoken ? `You: ${text}` : '', true); // show what she heard until she answers
   cleo.ask(++turn, text);
 }
 
 $('stop').addEventListener('click', () => dismiss());
-function dismiss() { silence(); turn++; Character.setMood('neutral'); $('bubble').hidden = true; }
+function dismiss() { Wake.reset(); silence(); turn++; Character.setMood('neutral'); $('bubble').hidden = true; }
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!$('settings').hidden) $('settings').hidden = true;
@@ -269,7 +343,7 @@ $('cleo').addEventListener('lostpointercapture', () => {
 });
 
 // ---------- settings ----------
-function applySize(s) { config = s; for (const k of ['width', 'height', 'top']) document.documentElement.style.setProperty(`--${k}`, `${s.layout[k]}px`); }
+function applySize(s) { config = s; Speech.setVolume(s.volume); useWake(s.wake); for (const k of ['width', 'height', 'top']) document.documentElement.style.setProperty(`--${k}`, `${s.layout[k]}px`); }
 cleo.onSettings(applySize);
 async function openSettings() {
   textBox(false);
@@ -278,7 +352,9 @@ async function openSettings() {
   fill('model', config.models, config.model);
   fill('voice', config.voices, config.voice);
   fill('size', config.sizes, config.size);
+  $('volume').value = Math.round(config.volume * 100);
   $('speech').checked = config.speech;
+  $('wake').checked = config.wake;
   $('key').value = '';
   $('key').placeholder = config.hasKey ? 'Found. Leave blank to keep it' : 'sk-…';
   $('settingsError').textContent = '';
@@ -290,7 +366,9 @@ $('cancel').addEventListener('click', () => { $('settings').hidden = true; });
 $('settings').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
-    config = await cleo.setSettings({ key: $('key').value, model: $('model').value, voice: $('voice').value, size: $('size').value, speech: $('speech').checked });
+    config = await cleo.setSettings({ key: $('key').value, model: $('model').value, voice: $('voice').value, size: $('size').value, speech: $('speech').checked, volume: $('volume').value / 100, wake: $('wake').checked });
+    Speech.setVolume(config.volume);
+    useWake(config.wake);
     $('key').value = '';
     $('settings').hidden = true;
     speakLine('[happy] Got it. Signal is looking good.');

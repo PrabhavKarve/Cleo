@@ -2,6 +2,10 @@ const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, sa
 const fs = require('fs');
 const path = require('path');
 const { Brain, MODELS, DEFAULT_MODEL } = require('./brain');
+const { Toolbox } = require('./tools');
+const { fileTools } = require('./tools/files');
+const { windowTools } = require('./tools/windows');
+const { Explorer } = require('./tools/explorer');
 
 // .env may sit in this folder or the one above it. Existing variables win.
 for (const dir of ['..', '../..']) {
@@ -35,9 +39,10 @@ const writeJson = (name, data) => fs.writeFileSync(file(name), JSON.stringify(da
 
 let settings;
 function loadSettings() {
-  settings = { model: DEFAULT_MODEL, voice: 'af_bella', speech: true, size: 'medium', corner: null, openaiKey: null, ...readJson('settings.json', {}) };
+  settings = { model: DEFAULT_MODEL, voice: 'af_bella', speech: true, volume: .4, wake: true, size: 'medium', corner: null, openaiKey: null, places: { 'P drive': 'P:\\' }, nicknames: { 'P drive': ['my directory', 'personal directory'] }, ...readJson('settings.json', {}) };
   if (!MODELS[settings.model]) settings.model = DEFAULT_MODEL;
   if (!VOICES[settings.voice]) settings.voice = 'af_bella';
+  if (!(settings.volume >= 0 && settings.volume <= 1)) settings.volume = .4;
   if (!SIZES[settings.size]) settings.size = 'medium';
   delete settings.position; // replaced by corner
 }
@@ -48,7 +53,7 @@ function apiKey() {
 }
 // The key itself never goes to the UI, only whether one exists.
 const publicSettings = () => ({
-  model: settings.model, voice: settings.voice, speech: settings.speech, size: settings.size, layout: layout(),
+  model: settings.model, voice: settings.voice, speech: settings.speech, volume: settings.volume, wake: settings.wake, size: settings.size, layout: layout(),
   sizes: Object.fromEntries(Object.entries(SIZES).map(([k, { label }]) => [k, label])),
   hasKey: Boolean(settings.openaiKey || process.env.OPENAI_API_KEY), models: MODELS, voices: VOICES,
 });
@@ -108,6 +113,19 @@ function trackCursor() {
   send('cursor', { x: c.x - b.x, y: c.y - b.y });
 }
 
+// Other always-on-top windows can still land above her, so look and climb back.
+let lifting = false;
+async function stayOnTop() {
+  if (lifting || dragOffset || !win || win.isDestroyed() || !win.isVisible()) return;
+  lifting = true;
+  try {
+    const r = await explorer.above(Number(win.getNativeWindowHandle().readBigUInt64LE()));
+    if (!r || win.isDestroyed()) return;
+    if (!r.topmost) { win.setAlwaysOnTop(false); win.setAlwaysOnTop(true, 'screen-saver'); }
+    if (r.covered || !r.topmost) win.moveTop();
+  } finally { lifting = false; }
+}
+
 function summon(channel = 'summon') {
   if (!win.isVisible()) win.show();
   win.focus();
@@ -139,9 +157,10 @@ function trayMenu() {
     { label: 'Show / hide', click: toggle },
     { label: 'Back to corner', click: () => { settings.corner = null; saveSettings(); win.setBounds(placement()); } },
     { label: 'Size', submenu: Object.entries(SIZES).map(([key, { label }]) => ({ label, type: 'radio', checked: settings.size === key, click: () => resize(key) })) },
+    { label: 'Listen for "Hey Cleo"', type: 'checkbox', checked: settings.wake, click: (item) => { settings.wake = item.checked; saveSettings(); send('settings', publicSettings()); } },
     { type: 'separator' },
     { label: 'Settings', click: () => { summon(); send('open-settings'); } },
-    { label: 'Forget our conversation', click: () => { brain.reset(); send('cleared'); } },
+    { label: 'Forget our conversation', click: () => { brain.reset(); files.reset(); send('cleared'); } },
     {
       label: 'Start with Windows', type: 'checkbox', checked: app.getLoginItemSettings(autostart).openAtLogin,
       click: (item) => app.setLoginItemSettings({ ...autostart, openAtLogin: item.checked }),
@@ -164,6 +183,42 @@ function startEars() {
   ears = utilityProcess.fork(path.join(__dirname, 'ears.js'), [path.join(__dirname, '..', 'models')], { serviceName: 'Cleo ears' });
   ears.on('message', (m) => send('hearing', m));
   ears.on('exit', () => { ears = null; send('hearing', { type: 'error' }); });
+}
+
+// ---------- abilities ----------
+// Asks on screen before anything risky. Only a click or a spoken yes allows it.
+const approvals = new Map();
+let approvalId = 0;
+function approve(request, signal) {
+  return new Promise((resolve) => {
+    const id = ++approvalId;
+    const answer = (ok) => { if (approvals.delete(id)) { signal?.removeEventListener('abort', cancel); resolve(ok); } };
+    const cancel = () => answer(false);
+    approvals.set(id, answer);
+    if (signal?.aborted) return cancel();
+    signal?.addEventListener('abort', cancel);
+    if (!win.isVisible()) win.showInactive();
+    send('approval', { id, ...request });
+  });
+}
+// One line per action, so there is always a record of what she did.
+function logAction(entry) {
+  try { fs.appendFileSync(file('activity.log'), JSON.stringify({ time: new Date().toISOString(), ...entry }) + '\n'); } catch (err) { console.error('Activity log:', err.message); }
+}
+let files, explorer;
+function startBrain() {
+  explorer = new Explorer();
+  files = fileTools({
+    explorer,
+    places: { ...settings.places, Desktop: app.getPath('desktop'), Documents: app.getPath('documents'), Downloads: app.getPath('downloads') },
+    nicknames: settings.nicknames,
+    openPath: (p) => shell.openPath(p),
+  });
+  const windows = windowTools({ desktop: explorer });
+  brain = new Brain({
+    load: () => readJson('memory.json', []), save: (h) => writeJson('memory.json', h),
+    toolbox: new Toolbox({ tools: [...files.tools, ...windows.tools], approve, log: logAction }), state: async () => { await Promise.all([files.sync(), windows.sync()]); return { ...windows.state(), ...files.state() }; },
+  });
 }
 
 // ---------- ipc ----------
@@ -189,17 +244,21 @@ function wireIpc() {
     if (tts) tts.postMessage({ type: 'speak', id, text: String(text), voice: settings.voice });
     else send('voice', { type: 'error', id });
   });
-  ipcMain.on('transcribe', (_e, { id, samples }) => {
+  ipcMain.on('transcribe', (_e, { id, samples, warm }) => {
     startEars();
     ears.postMessage({ type: 'transcribe', id, samples });
-    brain.warm({ model: settings.model, apiKey: apiKey() });
+    if (warm) brain.warm({ model: settings.model, apiKey: apiKey() }); // never for sounds she is only checking for her name
   });
+  ipcMain.on('appear', () => { if (!win.isVisible()) win.showInactive(); });
   ipcMain.on('hush', () => tts?.postMessage({ type: 'cancel' }));
   ipcMain.on('stop', () => brain.stop());
+  ipcMain.on('approval:answer', (_e, { id, ok }) => approvals.get(id)?.(ok === true));
   ipcMain.on('ask', (_e, { id, text }) => {
     brain.ask(String(text), {
       model: settings.model, apiKey: apiKey(),
       onText: (delta) => send('reply', { type: 'delta', id, delta }),
+      onStatus: (text) => send('reply', { type: 'status', id, text }),
+      onShow: (list) => send('reply', { type: 'list', id, list }),
     }).then((r) => send('reply', { type: 'done', id, ...r }));
   });
   ipcMain.handle('art', () => fs.readFileSync(path.join(__dirname, '..', 'ui', 'cleo.png')));
@@ -208,12 +267,15 @@ function wireIpc() {
     if (MODELS[patch.model]) settings.model = patch.model;
     if (VOICES[patch.voice]) settings.voice = patch.voice;
     if (typeof patch.speech === 'boolean') settings.speech = patch.speech;
+    if (typeof patch.wake === 'boolean') settings.wake = patch.wake;
+    if (patch.volume >= 0 && patch.volume <= 1) settings.volume = Number(patch.volume);
     if (typeof patch.key === 'string' && patch.key.trim()) {
       if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows encryption is unavailable, so the key was not saved.');
       settings.openaiKey = safeStorage.encryptString(patch.key.trim()).toString('base64');
     }
     saveSettings();
     resize(patch.size);
+    tray.setContextMenu(trayMenu());
     return publicSettings();
   });
 }
@@ -223,15 +285,16 @@ else {
   app.on('second-instance', () => win && summon());
   app.whenReady().then(() => {
     loadSettings();
-    brain = new Brain({ load: () => readJson('memory.json', []), save: (h) => writeJson('memory.json', h) });
+    startBrain();
     wireIpc();
     createWindow();
     buildTray();
     startVoice();
     startEars();
     setInterval(trackCursor, 33);
+    setInterval(stayOnTop, 200);
     if (!globalShortcut.register(HOTKEY, talk)) console.warn(`${HOTKEY} is already used by another app`);
   });
-  app.on('will-quit', () => { globalShortcut.unregisterAll(); tts?.kill(); ears?.kill(); });
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); tts?.kill(); ears?.kill(); explorer?.close(); });
   app.on('window-all-closed', () => app.quit());
 }

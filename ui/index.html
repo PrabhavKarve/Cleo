@@ -27,19 +27,28 @@
     <button type="submit" title="Send" aria-label="Send">➤</button>
   </form>
 
+  <section id="approval" class="panel" role="alertdialog" aria-labelledby="approvalTitle" aria-describedby="approvalDetail" hidden>
+    <strong id="approvalTitle"></strong>
+    <span id="approvalDetail"></span>
+    <div class="row"><button type="button" id="allow">Yes</button><button type="button" id="deny">No</button></div>
+  </section>
+
   <form id="settings" class="panel" hidden>
     <h1>CLEO//SETTINGS</h1>
     <label>OpenAI API key <input id="key" type="password" autocomplete="off"></label>
     <label>Brain <select id="model"></select></label>
     <label>Voice <select id="voice"></select></label>
     <label>Size <select id="size"></select></label>
+    <label>Volume <input id="volume" type="range" min="5" max="100" step="5"></label>
     <label class="row"><input id="speech" type="checkbox"> Speak replies aloud</label>
+    <label class="row"><input id="wake" type="checkbox"> Listen for “Hey Cleo”</label>
     <p id="settingsError" role="alert"></p>
     <div class="row"><button type="submit">Save</button><button type="button" id="cancel">Cancel</button></div>
   </form>
 
   <script src="character.js"></script>
   <script src="mic.js"></script>
+  <script src="wake.js"></script>
   <script src="speech.js"></script>
   <script src="app.js"></script>
 </body>

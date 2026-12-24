@@ -4,7 +4,10 @@ const Speech = (() => {
   const ctx = new AudioContext();
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 1024;
-  analyser.connect(ctx.destination);
+  const gain = ctx.createGain(); // after the analyser, so a quiet voice still moves her lips fully
+  let volume = .4;
+  gain.gain.value = volume;
+  analyser.connect(gain).connect(ctx.destination);
   const wave = new Float32Array(analyser.fftSize);
 
   // [open, wide, round] per IPA symbol
@@ -61,6 +64,7 @@ const Speech = (() => {
   // to analyse, so the mouth moves on word boundaries instead.
   function playFallback(text) {
     const u = new SpeechSynthesisUtterance(text);
+    u.volume = volume;
     u.voice = speechSynthesis.getVoices().find((v) => /zira|aria|jenny|female/i.test(v.name)) || null;
     fallback ||= { active: 0, word: 0 };
     fallback.active++;
@@ -89,6 +93,7 @@ const Speech = (() => {
 
   return {
     play, playFallback, mouth,
+    setVolume(v) { volume = v; gain.gain.value = v; },
     get busy() { return playing.length > 0 || Boolean(fallback?.active); },
     stop() {
       for (const c of playing) { c.node.onended = null; c.node.stop(); }

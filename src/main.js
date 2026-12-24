@@ -5,6 +5,7 @@ const { Brain, MODELS, DEFAULT_MODEL } = require('./brain');
 const { Toolbox } = require('./tools');
 const { fileTools } = require('./tools/files');
 const { windowTools } = require('./tools/windows');
+const { gestureTool } = require('./tools/gesture');
 const { Explorer } = require('./tools/explorer');
 
 // .env may sit in this folder or the one above it. Existing variables win.
@@ -217,7 +218,7 @@ function startBrain() {
   const windows = windowTools({ desktop: explorer });
   brain = new Brain({
     load: () => readJson('memory.json', []), save: (h) => writeJson('memory.json', h),
-    toolbox: new Toolbox({ tools: [...files.tools, ...windows.tools], approve, log: logAction }), state: async () => { await Promise.all([files.sync(), windows.sync()]); return { ...windows.state(), ...files.state() }; },
+    toolbox: new Toolbox({ tools: [...files.tools, ...windows.tools, gestureTool((name) => send('gesture', name))], approve, log: logAction }), state: async () => { await Promise.all([files.sync(), windows.sync()]); return { ...windows.state(), ...files.state() }; },
   });
 }
 
@@ -261,7 +262,14 @@ function wireIpc() {
       onShow: (list) => send('reply', { type: 'list', id, list }),
     }).then((r) => send('reply', { type: 'done', id, ...r }));
   });
-  ipcMain.handle('art', () => fs.readFileSync(path.join(__dirname, '..', 'ui', 'cleo.png')));
+  // Her paintings: the usual one, plus one for each arm position if present.
+  ipcMain.handle('art', () => {
+    const ui = path.join(__dirname, '..', 'ui');
+    const read = (name) => { try { return fs.readFileSync(path.join(ui, 'poses', `${name}.webp`)); } catch { return null; } };
+    const poses = Object.fromEntries(['collar_mid', 'collar', 'fold_mid', 'fold'].map((n) => [n, read(n)]));
+    const base = read('base');
+    return base && Object.values(poses).every(Boolean) ? { base, poses } : { base: fs.readFileSync(path.join(ui, 'cleo.png')), poses: null };
+  });
   ipcMain.handle('settings:get', publicSettings);
   ipcMain.handle('settings:set', (_e, patch) => {
     if (MODELS[patch.model]) settings.model = patch.model;

@@ -2,7 +2,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--text); }
-#cleo { position: absolute; left: 50%; transform: translateX(-50%); top: calc(100% - var(--top)); width: var(--width); height: var(--height); cursor: grab; }
+#cleo { position: absolute; left: 50%; transform: translateX(-50%); top: calc(100% - var(--top)); width: var(--width); height: calc(var(--height) * 1.1215); cursor: grab; } /* taller than the window, so a jump shows more of her, not a cut edge */
 #cleo:active { cursor: grabbing; }
 .panel { position: absolute; background: rgba(20, 16, 24, .94); border: 1.5px solid var(--cyan); border-radius: 6px; box-shadow: 3px 3px 0 var(--pink); }
 

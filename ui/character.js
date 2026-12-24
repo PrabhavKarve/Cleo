@@ -1,26 +1,32 @@
-// Cleo's rig: one painted portrait (cleo.png) bent by a shader for breathing,
-// hair, head turns, brows and gaze. The mouth and eyelids are repainted on top.
-// All coordinates are pixels in cleo.png.
+// Cleo's rig: a painted portrait bent by a shader for breathing, hair, head turns,
+// brows and gaze. The mouth and eyelids are repainted on top. Arm gestures switch
+// between paintings that match everywhere else, blending quickly like anime frames.
+// All coordinates are pixels in the portrait.
 const Character = (() => {
-  const W = 1024, H = 940, PAD = 24;               // PAD leaves room for movement
+  const W = 1024, H = 1060, PAD = 24;              // PAD leaves room for movement
   const FACE = { x: 395, y: 205, w: 250, h: 200 }; // the part repainted each frame
   const MID = 519.5;                               // the face's line of symmetry
   const SKIN = '#fde8d3';
 
   const VERT = 'attribute vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }';
   const FRAG = `precision highp float;
-uniform sampler2D art; uniform vec2 view, gaze, brow, turn; uniform float t, unit, roll;
+uniform sampler2D art, from, to, hairA, hairB; uniform vec2 view, gaze, brow, turn, swing; uniform float t, unit, roll, blend, stretch, artH;
+const vec4 FACE = vec4(${FACE.x}., ${FACE.y}., ${FACE.x + FACE.w}., ${FACE.y + FACE.h}.);
 const vec2 SIZE = vec2(${W}., ${H}.);
 float blob(vec2 p, vec2 c, vec2 r){ vec2 d = (p - c) / r; return exp(-dot(d, d)); }
 vec2 source(vec2 p){
+  p.y = SIZE.y - (SIZE.y - p.y) / stretch; // crouching and springing up
   // Idle sway and breathing: shoulders and chest rise, the waist barely moves.
   p.x -= sin(t * .8) * 4. * (1. - p.y / 1000.);
   p.y += sin(t * 1.7) * 3.2 * (1. - .8 * smoothstep(560., 900., p.y));
-  // Loose hair outside the sleeves drifts, more towards the tips.
-  float tips = smoothstep(330., 800., p.y);
-  float l = (1. - smoothstep(50., 185., p.x)) * tips, r = smoothstep(845., 970., p.x) * tips;
-  p.x -= (sin(t * 1.3 + p.y * .008) * 9. - turn.x * 6.) * (l + r);
-  p.y -= sin(t * 1.6 + p.x * .01) * 4. * (l + r);
+  // Hair: slow waves run down it, and it swings after her head and body move.
+  // The map is stronger towards the tips and zero on skin and clothes.
+  vec2 m = p / vec2(SIZE.x, SIZE.y);
+  float w = mix(texture2D(hairA, m).a, texture2D(hairB, m).a, blend);
+  float side = sign(p.x - ${MID});
+  float gust = .65 + .35 * sin(t * .37) * sin(t * .23 + 1.);
+  vec2 wave = vec2(sin(t * 1.25 - p.y * .011 + p.x * .004) * 11. + sin(t * 2.3 - p.y * .021 + side) * 4.5, sin(t * 1.6 + p.x * .012) * 3.5);
+  p -= (wave * gust + vec2(swing.x, swing.y) + vec2(side * abs(swing.y) * .35, 0.)) * w;
   // The head turns around the neck and fades out into the collar.
   float h = 1. - smoothstep(390., 530., p.y);
   vec2 pivot = vec2(${MID}, 440.), d = p - pivot;
@@ -35,8 +41,11 @@ vec2 source(vec2 p){
 }
 vec4 look(vec2 p){
   vec2 q = source(p);
-  if (q.x < 0. || q.y < 0. || q.x > SIZE.x || q.y > SIZE.y) return vec4(0.);
-  return texture2D(art, q / SIZE);
+  if (q.x < 0. || q.y < 0. || q.x > SIZE.x || q.y > artH) return vec4(0.);
+  vec2 at = q / vec2(SIZE.x, artH);
+  // The live face is only painted into the main picture.
+  if (q.x > FACE.x && q.y > FACE.y && q.x < FACE.z && q.y < FACE.w) return texture2D(art, at);
+  return mix(texture2D(from, at), texture2D(to, at), blend);
 }
 void main(){
   vec2 p = vec2(gl_FragCoord.x, view.y - gl_FragCoord.y) * unit - ${PAD}.;
@@ -56,7 +65,17 @@ void main(){
     shy:       { raise: 5,  tilt: 1.8, lids: .18, smile: .8, rest: 0,  blush: 1,  roll: -.03, own: 1, look: -1 },
   };
 
-  let canvas, art, alpha, gl, u, face, fx, eyes;
+  // Frames of each arm gesture: [painting, seconds to blend in, seconds to stay].
+  const GESTURES = {
+    collar: () => [['collar_mid', .08, .09], ['collar', .09, 1.5 + Math.random()], ['collar_mid', .09, .09], ['base', .1, 0]],
+    fold: () => [['fold_mid', .08, .09], ['fold', .09, 7 + Math.random() * 6], ['fold_mid', .09, .09], ['base', .1, 0]],
+  };
+
+  let canvas, art, gl, u, face, fx, eyes;
+  let paintings = {}, textures = {}; // name -> { image, alpha, hair }, name -> { art, hair }
+  let queue = [], from = 'base', to = 'base', blend = 1, stay = 0, step = null;
+  let jumpAt = -9, tossAt = -9, nextIdle = 14, busy = () => false;
+  const swing = { x: 0, y: 0, vx: 0, vy: 0 }; let lift = 0, lastHx = 0, lastHop = 0, clock = 0;
   const cur = { ...MOODS.neutral, hx: 0, hy: 0, open: 0, wide: 0, round: 0, drawn: 0 };
   let mood = 'neutral', cursor = { x: 0, y: 0 }, last = 0, lastSound = -9;
   let nextBlink = 2, blinkAt = -1;
@@ -79,11 +98,71 @@ void main(){
     const a = gl.getAttribLocation(program, 'a');
     gl.enableVertexAttribArray(a);
     gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    const texture = (upload) => {
+      const id = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, id);
+      for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      upload();
+      return id;
+    };
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, art);
-    u = Object.fromEntries(['view', 't', 'unit', 'roll', 'turn', 'gaze', 'brow'].map((n) => [n, gl.getUniformLocation(program, n)]));
+    textures = Object.fromEntries(Object.entries(paintings).map(([name, p]) => [name, {
+      art: texture(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.image)),
+      hair: texture(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.hair)),
+    }]));
+    ['art', 'from', 'to', 'hairA', 'hairB'].forEach((n, i) => gl.uniform1i(gl.getUniformLocation(program, n), i));
+    u = Object.fromEntries(['view', 't', 'unit', 'roll', 'turn', 'gaze', 'brow', 'swing', 'blend', 'stretch', 'artH'].map((n) => [n, gl.getUniformLocation(program, n)]));
+  }
+
+  // Which pixels are hair, by colour, and how freely each may move: nothing at
+  // the roots, everything at the tips. Kept small and blurred so edges stay soft.
+  function study(image) {
+    const flat = layer(W, H).getContext('2d', { willReadFrequently: true });
+    flat.drawImage(image, 0, 0);
+    const px = flat.getImageData(0, 0, W, H).data, S = 4, w = W / S, h = H / S;
+    const alpha = new Uint8Array(W * H);
+    for (let i = 0; i < alpha.length; i++) alpha[i] = px[i * 4 + 3];
+    const small = layer(w, h), g = small.getContext('2d'), out = g.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * S * W + x * S) * 4, r = px[i], gr = px[i + 1], b = px[i + 2];
+      const X = x * S, Y = y * S, outer = X < 330 || X > 715;
+      const blond = px[i + 3] > 30 && r < 240 && r - b > .1 * r && r - gr < .17 * r && r > (outer ? 20 : 95);
+      const face = ((X - MID) / 135) ** 2 + ((Y - 290) / 150) ** 2 < 1, neck = Math.abs(X - MID) < 90 && Y > 380;
+      const free = Math.min(1, Math.max(0, (Y - 170) / 620)) * (outer ? 1 : .38);
+      out.data[(y * w + x) * 4 + 3] = (blond || px[i + 3] < 30) && !face && !neck ? 255 * free ** 1.2 : 0;
+    }
+    g.putImageData(out, 0, 0);
+    const hair = layer(w, h), soft = hair.getContext('2d');
+    soft.filter = 'blur(4px)';
+    soft.drawImage(small, 0, 0);
+    return { image, alpha, hair };
+  }
+
+  // ---------- gestures ----------
+  function gesture(name) {
+    if (name === 'jump') { if (clock - jumpAt > 1.2) jumpAt = clock; }
+    else if (name === 'hair') tossAt = clock;
+    else if (GESTURES[name] && paintings[name]) {
+      if (queue.length || step) return; // finish the current one first
+      queue = GESTURES[name]();
+    } else return;
+    nextIdle = clock + 25 + Math.random() * 35;
+  }
+
+  function moveArms(dt) {
+    if (!step && queue.length) { step = queue.shift(); from = to; to = step[0]; blend = 0; stay = step[2]; }
+    if (!step) return;
+    if (blend < 1) blend = Math.min(1, blend + dt / step[1]);
+    else if ((stay -= dt) <= 0) step = null;
+  }
+
+  // Height above the ground and body stretch over one jump.
+  function hop(s) {
+    if (s < 0 || s > 1.05) return { y: 0, stretch: 1 };
+    if (s < .2) return { y: 0, stretch: 1 - .045 * Math.sin((s / .2) * Math.PI / 2) };
+    if (s < .66) { const k = (s - .2) / .46; return { y: 88 * 4 * k * (1 - k), stretch: 1 + .03 * Math.cos(k * Math.PI) ** 2 - .045 * Math.max(0, 1 - k * 9) }; }
+    const k = (s - .66) / .39;
+    return { y: 0, stretch: 1 - .05 * Math.sin(Math.min(1, k * 1.4) * Math.PI) * (1 - k) };
   }
 
   // Cut out each eye with soft edges, plus a skin patch of the same shape.
@@ -183,12 +262,17 @@ void main(){
   function frame(ms) {
     requestAnimationFrame(frame);
     if (ms - last < 30 || gl.isContextLost()) return; // ~30 fps is plenty and easy on the battery
-    const dt = Math.min(.1, (ms - last) / 1000), t = ms / 1000;
+    const dt = Math.min(.1, (ms - last) / 1000), t = clock = ms / 1000;
     last = ms;
     const ease = (rate) => 1 - Math.exp(-rate * dt);
     const m = MOODS[mood];
     for (const k of Object.keys(m)) if (k !== 'own') cur[k] += (m[k] - cur[k]) * ease(7);
 
+    if (t > nextIdle) {
+      if (busy()) nextIdle = t + 6;
+      else { const x = Math.random(); gesture(x < .35 ? 'collar' : x < .7 ? 'fold' : x < .92 ? 'hair' : 'jump'); }
+    }
+    moveArms(dt);
     const box = canvas.getBoundingClientRect(), css = box.width / (W + PAD * 2);
     let gx = Math.tanh((cursor.x - box.left - (MID + PAD) * css) / 420), gy = Math.tanh((cursor.y - box.top - 290 * css) / 360);
     if (cur.look > .1) { gx += (.7 - gx) * cur.look; gy += (-.8 - gy) * cur.look; }
@@ -202,6 +286,20 @@ void main(){
     for (const k of ['wide', 'round']) cur[k] += (mouth[k] - cur[k]) * ease(20);
     cur.drawn += ((talking || m.own ? 1 : 0) - cur.drawn) * ease(22);
 
+    // Hair is a loose spring pulled by the head, the jump and a toss.
+    const jump = hop(t - jumpAt), toss = (t - tossAt) / .7;
+    const tossing = toss >= 0 && toss < 1 ? Math.sin(toss * Math.PI * 2) : 0;
+    const pullX = -(cur.hx - lastHx) / dt * 9 - tossing * 40, pullY = Math.max(-60, Math.min(60, (jump.y - lastHop) / dt * .11));
+    lastHx = cur.hx; lastHop = jump.y;
+    for (let i = 0; i < 4; i++) {
+      const h = dt / 4;
+      swing.vx += ((pullX - swing.x) * 46 - swing.vx * 4.2) * h; swing.x += swing.vx * h;
+      swing.vy += ((pullY - swing.y) * 70 - swing.vy * 6) * h; swing.y += swing.vy * h;
+    }
+    lift += ((to.startsWith('fold') ? 85 : 0) - lift) * ease(9); // stand a little taller, so folded arms are in view
+    const up = jump.y + lift;
+    canvas.style.translate = up > .5 ? `0 ${-(up * css).toFixed(2)}px` : '';
+
     if (t > nextBlink) { blinkAt = t; nextBlink = t + (Math.random() < .15 ? .3 : 2 + Math.random() * 4); }
     const b = (t - blinkAt) / .19, blink = b >= 0 && b < 1 ? Math.sin(b * Math.PI) : 0;
     paintFace(Math.max(blink, cur.lids));
@@ -209,11 +307,17 @@ void main(){
     const px = Math.round(box.width * devicePixelRatio), py = Math.round(box.height * devicePixelRatio);
     if (canvas.width !== px || canvas.height !== py) { canvas.width = px; canvas.height = py; }
     gl.viewport(0, 0, px, py);
+    const use = (unit, id) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, id); };
+    use(1, textures[from].art); use(2, textures[to].art); use(3, textures[from].hair); use(4, textures[to].hair); use(0, textures.base.art);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, FACE.x, FACE.y, gl.RGBA, gl.UNSIGNED_BYTE, face);
     gl.uniform2f(u.view, px, py);
     gl.uniform1f(u.unit, (W + PAD * 2) / px);
     gl.uniform1f(u.t, t);
-    gl.uniform1f(u.roll, cur.hx * .02 + cur.roll + Math.sin(t * .6) * .006);
+    gl.uniform1f(u.blend, blend * blend * (3 - 2 * blend));
+    gl.uniform1f(u.stretch, jump.stretch);
+    gl.uniform1f(u.artH, art.height);
+    gl.uniform2f(u.swing, Math.max(-34, Math.min(34, swing.x)), Math.max(-34, Math.min(34, swing.y)));
+    gl.uniform1f(u.roll, tossing * .05 + cur.hx * .02 + cur.roll + Math.sin(t * .6) * .006);
     gl.uniform2f(u.turn, cur.hx, cur.hy);
     gl.uniform2f(u.gaze, gx * 5, gy * 3);
     gl.uniform2f(u.brow, cur.raise, cur.tilt);
@@ -222,12 +326,10 @@ void main(){
 
   return {
     MOODS: Object.keys(MOODS),
-    async mount(el, bytes) {
+    async mount(el, { base, poses }) {
       canvas = el;
-      art = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-      const flat = layer(W, H).getContext('2d', { willReadFrequently: true });
-      flat.drawImage(art, 0, 0);
-      alpha = flat.getImageData(0, 0, W, H).data;
+      for (const [name, bytes] of Object.entries({ base, ...poses })) paintings[name] = study(await createImageBitmap(new Blob([bytes])));
+      art = paintings.base.image;
       face = layer(FACE.w, FACE.h); fx = face.getContext('2d');
       eyes = cutEyes();
       canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
@@ -237,12 +339,20 @@ void main(){
     },
     // True where she is actually painted, so clicks beside her pass through.
     hit(x, y) {
+      const alpha = paintings[to]?.alpha;
       if (!alpha) return false;
       const box = canvas.getBoundingClientRect(), k = (W + PAD * 2) / box.width;
       const ax = Math.round((x - box.left) * k - PAD), ay = Math.round((y - box.top) * k - PAD);
-      return ax >= 0 && ay >= 0 && ax < W && ay < H && alpha[(ay * W + ax) * 4 + 3] > 120;
+      return ax >= 0 && ay >= 0 && ax < W && ay < H && alpha[ay * W + ax] > 120;
     },
-    setMood(name) { if (MOODS[name]) mood = name; },
+    setMood(name) {
+      if (!MOODS[name]) return;
+      if (name !== mood && name === 'surprised') gesture('jump');
+      if (name !== mood && name === 'smug' && Math.random() < .35) gesture('fold');
+      mood = name;
+    },
+    gesture,
+    setBusy(fn) { busy = fn; }, // no idle gestures while she is needed
     lookAt(p) { cursor = p; },
     setMouthSource(fn) { mouthSource = fn; },
   };

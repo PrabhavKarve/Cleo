@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('cleo', {
   getArt: () => ipcRenderer.invoke('art'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
-  onReply: on('reply'), onApproval: on('approval'), onVoice: on('voice'), onCursor: on('cursor'),
+  onReply: on('reply'), onGesture: on('gesture'), onApproval: on('approval'), onVoice: on('voice'), onCursor: on('cursor'),
   onHearing: on('hearing'), onListen: on('listen'), onSettings: on('settings'),
   onOpenSettings: on('open-settings'), onCleared: on('cleared'),
 });

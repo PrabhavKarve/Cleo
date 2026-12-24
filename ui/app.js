@@ -13,8 +13,10 @@ let replying = false;
 let shown = null;            // folder contents or search results to display
 let approval = null;         // the question she is waiting on, if any
 
-cleo.getArt().then((bytes) => Character.mount($('cleo'), bytes));
+cleo.getArt().then((art) => Character.mount($('cleo'), art));
+cleo.onGesture(Character.gesture);
 Character.setMouthSource(Speech.mouth);
+Character.setBusy(() => replying || Speech.busy || $('mic').classList.contains('on') || !$('settings').hidden || Boolean(approval));
 
 // ---------- speech bubble ----------
 function addLine(box, text) { // the span carries the highlight, so only text is covered

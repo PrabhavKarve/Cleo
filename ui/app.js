@@ -14,7 +14,11 @@ let shown = null;            // folder contents or search results to display
 let approval = null;         // the question she is waiting on, if any
 
 cleo.getArt().then((art) => Character.mount($('cleo'), art));
-cleo.onGesture(Character.gesture);
+cleo.onGesture(event => {
+  const request = turn;
+  const { name, quip } = typeof event === 'string' ? { name: event } : event;
+  Character.gesture(name, true, line => afterJump(request, line), quip);
+});
 Character.setMouthSource(Speech.mouth);
 Character.setBusy(() => replying || Speech.busy || $('mic').classList.contains('on') || !$('settings').hidden || Boolean(approval));
 
@@ -100,7 +104,23 @@ function speakReady(final) {
   }
 }
 
+let reactionTimer;
+function afterJump(request, line, until = performance.now() + 6000) {
+  // Let the reply finish, but discard a stale reaction if the user moves on.
+  clearTimeout(reactionTimer);
+  if (request !== turn || config.character !== 'Vexa' || approval || hearing ||
+      Mic.active || !$('settings').hidden || $('query').value.trim() ||
+      $('mic').classList.contains('on') || performance.now() > until) return;
+  if (replying || pending.size || Speech.busy) {
+    reactionTimer = setTimeout(() => afterJump(request, line, until), 120);
+    return;
+  }
+  speakLine('[smug] ' + line);
+  cleo.rememberReaction(line);
+}
+
 function silence() {
+  clearTimeout(reactionTimer);
   stopListening();
   cleo.stop(); cleo.hush(); Speech.stop();
   pending.clear();
@@ -207,8 +227,10 @@ $('deny').addEventListener('click', () => answerApproval(false));
 // ---------- listening ----------
 let hearing = 0; // id of the current recording; 0 when idle
 let heardId = 0;
+let earsTimer; // so a lost recording can't leave her waiting for good
 function hint(text = '') { $('status').textContent = text; }
 function stopListening() {
+  clearTimeout(earsTimer);
   hearing = 0;
   Mic.cancel();
   $('mic').classList.remove('on');
@@ -216,6 +238,7 @@ function stopListening() {
 }
 async function listen() {
   if (Mic.active) { Mic.done(); return; } // second press: I'm finished talking
+  if (Wake.active) { Wake.done(); return; }
   if (approval) hushOnly(); // answering her question, so keep it open
   else { // keep her last words on screen while the user answers
     silence(); turn++; Character.setMood('neutral');
@@ -233,6 +256,7 @@ async function listen() {
     hint('Got it…');
     Character.setMood('thinking');
     cleo.transcribe(id, samples);
+    earsTimer = setTimeout(() => { if (hearing === id) speakLine("[sad] My ears glitched. Say that again, or type it?"); }, 30000);
   } catch (err) {
     if (hearing !== id) return;
     console.error(err);
@@ -245,7 +269,7 @@ cleo.onHearing((m) => {
   if (m.type === 'error' && m.id === undefined) Wake.failed();
   if (Wake.heard(m)) return;
   if (!hearing) return;
-  if (m.type === 'loading') { if (!Mic.active) hint(`Downloading ears… ${m.percent}%`); return; }
+  if (m.type === 'loading') { clearTimeout(earsTimer); if (!Mic.active) hint(`Downloading ears… ${m.percent}%`); return; }
   if (m.id !== undefined && m.id !== hearing) return;
   if (m.type === 'error') speakLine("[sad] My ears glitched. Say that again, or type it?");
   else if (m.text) ask(m.text, true);

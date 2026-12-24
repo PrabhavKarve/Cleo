@@ -68,8 +68,18 @@ class Brain {
     try { await this.connect(apiKey).models.retrieve(model, { maxRetries: 0, timeout: 5000 }); } catch { /* ask() reports problems */ }
   }
 
-  reset() { this.stop(); this.history = []; this.save(this.history); }
+  reset() { this.stop(); this.jumpTurn = null; this.history = []; this.save(this.history); }
   stop() { this.current?.abort(); this.current = null; }
+
+  // The renderer reports the actual line only after a completed animation.
+  rememberReaction(line) {
+    if (!this.jumpTurn || typeof line !== 'string' || !line.trim() || line.length > 140) return;
+    const { user, reply } = this.jumpTurn;
+    this.jumpTurn = null;
+    if (!reply) return this.remember(user, '[smug] ' + line);
+    reply.content += '\n[smug] ' + line;
+    this.save(this.history);
+  }
 
   remember(user, assistant) {
     this.history.push({ role: 'user', content: user }, { role: 'assistant', content: assistant });
@@ -85,7 +95,8 @@ class Brain {
     const abort = new AbortController();
     const { signal } = abort;
     this.current = abort;
-    let said = '';
+    this.jumpTurn = null;
+    let said = '', jumped = false;
     try {
       const client = this.connect(apiKey);
       const input = [...this.history, ...(await this.context()), { role: 'user', content: text }];
@@ -93,7 +104,7 @@ class Brain {
         const last = step > MAX_STEPS;
         const stream = await client.responses.create({
           model,
-          instructions: persona(character),
+          instructions: persona(character) + (character === 'Vexa' ? '\nFor a jump, put the punchline in gesture.quip. Avoid previous punchlines. The app speaks it after the landing. Do not repeat it in your immediate reply.' : ''),
           input,
           ...(this.toolbox && { tools: this.toolbox.specs, parallel_tool_calls: false, tool_choice: last ? 'none' : 'auto' }),
           reasoning: { effort: EFFORT[model] || 'low' }, // quick replies matter most in conversation
@@ -126,11 +137,13 @@ class Brain {
         for (const call of calls) {
           const { result, show } = await this.toolbox.call(call.name, call.arguments, { signal, onStatus, said: text });
           if (signal.aborted) return { stopped: true };
+          if (character === 'Vexa' && call.name === 'gesture' && result.done === 'jump') jumped = true;
           if (show !== undefined) onShow(show);
           input.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
         }
       }
       if (said.trim()) this.remember(text, said);
+      if (jumped) this.jumpTurn = { user: text, reply: said.trim() ? this.history.at(-1) : null };
       return {};
     } catch (err) {
       if (signal.aborted || err instanceof OpenAI.APIUserAbortError) return { stopped: true };

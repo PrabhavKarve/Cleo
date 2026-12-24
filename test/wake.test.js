@@ -49,3 +49,24 @@ test('name, pause, then the request', async () => assert.deepEqual(await play([[
 test('a long request is heard to the end', async () => assert.deepEqual(await play([[1, false], [5, true], [2, false]], ['Cleo, open the', 'Cleo, open the college folder.']), ['check', 'wake', 'check', 'do: open the college folder.']));
 test('name alone gives up after a while', async () => assert.deepEqual(await play([[1, false], [.6, true], [8, false]], ['Cleo.']), ['check', 'wake', 'gave up']));
 test('other talk is ignored, with one check per phrase', async () => assert.deepEqual(await play([[1, false], [12, true], [1, false], [.8, true], [2, false]], ['So yesterday I went', 'Cleo, stop.']), ['check', 'check', 'wake', 'do: stop.']));
+
+test('a TV in the background does not keep her listening', async () => {
+  let done = 0, now = 0;
+  const w = new WakeWord({ check: async () => 'Cleo, open my directory', onWake() {}, onCommand: () => { done = now; }, onGiveUp() {} });
+  const sound = (loud) => Float32Array.from({ length: 1024 }, (_, k) => 1.414 * loud * Math.sin(k * .06));
+  for (let i = 0; i < 600 && !done; i++) {
+    now = i * .064;
+    const you = now > 4 && now < 7 && (now * 4) % 1 < .8 ? .25 : 0, tv = i % 14 < 3 ? .008 : .06; // uneven, like speech
+    w.feed(sound(you + (now > 4 ? tv : 0)));
+    for (let k = 0; k < 4; k++) await null;
+  }
+  assert.ok(done > 6 && done < 9, `stopped at ${done}`);
+});
+test('pressing the mic ends the request at once', async () => {
+  const log = [];
+  const w = new WakeWord({ check: async () => 'Cleo, stop', onWake: () => log.push('wake'), onCommand: (t) => log.push(t), onGiveUp() {} });
+  for (let i = 0; i < 40 && !log.length; i++) { w.feed(Float32Array.from({ length: 1024 }, (_, k) => .2 * Math.sin(k * .06))); for (let k = 0; k < 4; k++) await null; }
+  w.done();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(log, ['wake', 'stop']);
+});

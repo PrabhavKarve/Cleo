@@ -27,19 +27,21 @@ const Mic = (() => {
 
       const spoke = await new Promise((resolve) => {
         const began = performance.now();
-        let floor = .01, voiced = 0, lastVoice = 0;
+        let floor = .01, loud = 0, voiced = 0, lastVoice = 0;
         const timer = setInterval(() => {
           analyser.getFloatTimeDomainData(wave);
           const level = Math.sqrt(wave.reduce((s, v) => s + v * v, 0) / wave.length);
           const now = performance.now();
           // Follow the room's background noise: down fast, up slowly.
           floor += (level - floor) * (level < floor ? .3 : .004);
-          if (level > Math.max(.008, floor * 2.5)) { voiced++; lastVoice = now; }
+          loud = level > loud ? loud + (level - loud) * .3 : loud * .985; // fades fast: Windows makes the first word much louder than the rest
+          // After the first words, only sound near the speaker's own loudness counts.
+          if (level > Math.max(.008, floor * 2.5, voiced >= 4 ? loud * .3 : 0)) { voiced++; lastVoice = now; }
           onLevel(Math.min(1, level * 10));
           const talking = voiced >= 4;
           if (talking && now - lastVoice > 800) end(true);
           else if (!talking && now - began > 8000) end(false);
-          else if (now - began > 60000) end(talking);
+          else if (now - began > 20000) end(talking);
         }, 50);
         const end = (value) => { clearInterval(timer); resolve(value); };
         me.finish = (keep) => end(keep);

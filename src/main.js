@@ -165,7 +165,7 @@ function wearGlasses(on) {
 }
 
 // Moves she was asked for. Returns a note when there was nothing to do.
-function move(name) {
+function move(name, quip) {
   if (name === 'glasses_off' || name === 'glasses_on') return wearGlasses(name === 'glasses_on') ? null : 'Already so.';
   if (name === 'smaller' || name === 'bigger') {
     const sizes = Object.keys(SIZES), next = sizes[sizes.indexOf(settings.size) + (name === 'bigger' ? 1 : -1)];
@@ -174,7 +174,7 @@ function move(name) {
     return null;
   }
   if (name === 'button' && settings.character === 'Vexa') return 'This jacket has a zipper, no button to close.';
-  send('gesture', name);
+  send('gesture', quip === undefined ? name : { name, quip });
   return null;
 }
 
@@ -294,7 +294,7 @@ function startBrain() {
   const system = systemTools({ desktop: explorer, capture, openPath: (p) => shell.openPath(p), saveFolder: path.join(app.getPath('documents'), 'Saved by Cleo') });
   brain = new Brain({
     load: () => readJson('memory.json', []), save: (h) => writeJson('memory.json', h),
-    toolbox: new Toolbox({ tools: [...files.tools, ...windows.tools, ...system.tools, gestureTool(move)], approve, log: logAction }), state: async () => { await Promise.all([files.sync(), windows.sync()]); return { ...windows.state(), ...files.state() }; },
+    toolbox: new Toolbox({ tools: [...files.tools, ...windows.tools, ...system.tools, gestureTool(move, () => settings.character)], approve, log: logAction }), state: async () => { await Promise.all([files.sync(), windows.sync()]); return { ...windows.state(), ...files.state() }; },
   });
 }
 
@@ -329,6 +329,9 @@ function wireIpc() {
   ipcMain.on('appear', () => { if (!win.isVisible()) win.showInactive(); });
   ipcMain.on('hush', () => tts?.postMessage({ type: 'cancel' }));
   ipcMain.on('stop', () => brain.stop());
+  ipcMain.on('reaction', (_e, line) => {
+    if (settings.character === 'Vexa') brain.rememberReaction(line);
+  });
   ipcMain.on('restart', restart);
   ipcMain.on('quit', () => app.quit());
   ipcMain.on('approval:answer', (_e, { id, ok }) => approvals.get(id)?.(ok === true));

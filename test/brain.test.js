@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const http = require('http');
 const { Brain } = require('../src/brain');
 const { Toolbox } = require('../src/tools');
+const { gestureTool } = require('../src/tools/gesture');
 
 // A stand-in for the OpenAI API: replies[n] is the nth response.
 async function withApi(replies, fn) {
@@ -41,6 +42,20 @@ test('switching characters updates identity and preserves memory', () => withApi
 test('Vexa introduces herself with her selected appearance', () => withApi([{text:'Hi'}], async ({ ask, requests }) => {
   await ask('hello', { character: 'Vexa' });
   assert.match(requests[0].instructions, /^You are Vexa,.*glossy black zip-up jacket/);
+}));
+
+test('Vexa remembers only the delivered jump line for her next request', () => withApi([
+  { tool: 'gesture', args: { move: 'jump', quip: 'A repeated joke.' } },
+  { text: 'Watch this.' }, { text: 'Again?' },
+], async ({ ask, brain, requests }) => {
+  brain.toolbox = new Toolbox({ tools: [gestureTool(() => {}, () => 'Vexa')] });
+  await ask('jump', { character: 'Vexa' });
+  assert.equal(requests.length, 2);
+  assert.equal(brain.history.at(-1).content, 'Watch this.');
+  brain.rememberReaction('Fresh joke!');
+  brain.rememberReaction('Duplicate event');
+  await ask('again', { character: 'Vexa' });
+  assert.equal(requests[2].input[1].content, 'Watch this.\n[smug] Fresh joke!');
 }));
 
 test('runs a tool, returns its result, then answers', () => withApi([{ tool: 'echo', args: { n: 1 } }, { text: 'Done.' }], async ({ ask, brain, requests, ran, heard }) => {

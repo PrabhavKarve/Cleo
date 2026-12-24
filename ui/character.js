@@ -25,6 +25,8 @@ const Character = (() => {
   const FRAG = `precision highp float;
 uniform sampler2D art, from, to, hairA, hairB, glass, hand, popped; uniform float undone, worn, loose, raised; uniform vec3 hang; uniform vec2 view, gaze, turn, swing; uniform vec3 brow; uniform vec2 body; uniform float t, unit, roll, blend;
 uniform float cloth, stretch, artH, palette;
+uniform float zipTravel;
+uniform vec2 reaction; // eyes widening, forearm visibility
 const vec4 FACE = vec4(${FACE.x}., ${FACE.y}., ${FACE.x + FACE.w}., ${FACE.y + FACE.h}.);
 const vec2 SIZE = vec2(${W}., ${H}.);
 vec2 plain; // where a point sits in the artwork
@@ -66,6 +68,10 @@ vec2 source(vec2 p){
   p -= turn * vec2(7., 5.) * blob(p, vec2(${MID}, 300.), vec2(95., 105.));
   float bl = blob(p, vec2(470., 232.), vec2(36., 13.)), br = blob(p, vec2(569., 232.), vec2(36., 13.));
   p.y += brow.x * (bl + br) + brow.y * (bl * (p.x - 470.) - br * (p.x - 569.)) * .09 + brow.z * br; // z lifts one brow on its own
+  if (reaction.x > 0.) {
+    float eyes = blob(vec2(abs(p.x-520.),p.y),vec2(57.,260.),vec2(41.,29.));
+    p.y -= reaction.x * eyes * (p.y - 262.) * .44;
+  }
   p -= gaze * (blob(p, vec2(455., 262.), vec2(19., 14.)) + blob(p, vec2(584., 262.), vec2(19., 14.)));
   return p;
 }
@@ -90,6 +96,59 @@ vec4 costume(vec4 color, vec2 q, bool foreground) {
   vec3 tint = mix(rgb * vec3(1.,.84,.81), clothColor, fabric);
   return vec4(mix(tint, black, hair) * color.a, color.a);
 }
+// Separate the moving metal tab and the two rows of teeth from the portrait.
+// Sample the original pixels everywhere outside the narrow opening.
+vec4 vexaJacket(vec2 p) {
+  vec2 size = vec2(SIZE.x, artH);
+  vec4 base = texture2D(art,p/size);
+  float x = p.x - 503., d = abs(x), y = p.y;
+  float tip = 817. + zipTravel;
+  if (zipTravel <= 0. || d > 148. || y < 700. || y > tip+48.) return base;
+  float tabY = y - zipTravel;
+  if (tabY >= 817.) {
+    float mask = (1.-smoothstep(11.,16.,d)) * (1.-smoothstep(858.,865.,tabY));
+    return mix(base,texture2D(art,vec2(p.x,tabY)/size),mask);
+  }
+  // The teeth separate from the slider up to the fixed point on each
+  // lapel. Translate each edge sideways, leaving the body in place.
+  float slope = x < 0. ? .79 : .55;
+  float oldY = min(y,817.);
+  float h = 817.-oldY;
+  float oldRow = 5. + slope*h - (x < 0. ? 5. : 0.)*smoothstep(70.,117.,h);
+  float progress = (y-700.)/(tip-700.);
+  float sep = slope * zipTravel * progress*progress*(2.-progress);
+  // Flare the two sides only near full travel. Both ends stay pinned
+  // so the teeth meet the pull and the upper lapels stay in place.
+  float flare = smoothstep(0.,.44,progress) * (1.-smoothstep(.44,1.,progress));
+  sep += 46. * flare * smoothstep(22., 118., zipTravel);
+  float row = oldRow + sep - slope*max(0.,y-817.);
+  float dist = d-row;
+  if (dist > 22.) return base;
+  float weight = smoothstep(0.,2.,sep);
+  vec2 edge = vec2(503. + sign(x)*(oldRow + dist), oldY);
+  vec4 tape = texture2D(art,edge/size);
+  if (y > 817.) {
+    // Continue the new rows using the pitch and finish of the closed track.
+    float tooth = 1.-smoothstep(1.,2.8,abs(dist));
+    vec3 metal = vec3(.56,.56,.58)+.33*cos(1.58*(y + d*.45)+sign(x));
+    tape = vec4(mix(vec3(.046,.052,.068),metal,tooth),1.);
+  }
+  float side = smoothstep(-8.,-3.,dist)*(1.-smoothstep(9.,22.,dist));
+  vec4 fabric = mix(base,tape,side);
+  // Shade only the sliver previously covered by the teeth.
+  float under = max(smoothstep(779.,805.,y),smoothstep(-11.,-3.,d-oldRow));
+  vec3 shade = mix(vec3(.98,.71,.575),vec3(.86,.51,.39),smoothstep(735.,790.,y));
+  shade = mix(shade,vec3(.96,.7,.56),smoothstep(790.,865.,y));
+  shade += vec3(.07,.11,.09)*exp(-d*.055)*smoothstep(757.,792.,y);
+  shade *= 1.-.13*exp(-abs(dist)*.23);
+  // Continue the ink contours only up to the moving edge of the fabric.
+  float arc = y-780.;
+  float line = abs(abs(x+1.) - (13.5 + .62*arc + .006*arc*arc));
+  float ink = (1.-smoothstep(1.4,2.9,line))*smoothstep(773.,780.,y);
+  shade = mix(shade,vec3(.16,.075,.05),ink);
+  vec4 behind = mix(base,vec4(shade,1.),under);
+  return mix(base,mix(behind,fabric,smoothstep(-6.,-2.,dist)),weight);
+}
 vec4 skin(vec2 p){
   vec2 q = plain = source(p);
   if (q.x < 0. || q.y < 0. || q.x > SIZE.x || q.y > artH) return vec4(0.);
@@ -97,7 +156,12 @@ vec4 skin(vec2 p){
   // The live face is only painted into the main picture.
   if (palette > .5 && q.y < ${CUT}.) return texture2D(art, at);
   if (palette < .5 && q.x > FACE.x && q.y > FACE.y && q.x < FACE.z && q.y < FACE.w) return texture2D(art, at);
-  if (palette > 1.5) return texture2D(art, at);
+  if (palette > 1.5) {
+    vec4 jacket = vexaJacket(q);
+    // Hide the resting forearm below the elbow as the articulated one rises.
+    float sleeve = smoothstep(729.,737.,q.x)*smoothstep(941.,982.,q.y);
+    return jacket * (1. - reaction.y * sleeve);
+  }
   vec2 low = vec2(q.x / SIZE.x, (q.y - ${CUT}.) / (artH - ${CUT}.));
   vec4 arms = mix(texture2D(from, low), texture2D(to, low), blend);
   // The open button is laid over whichever drawing is showing.
@@ -120,6 +184,13 @@ vec4 skin(vec2 p){
 }
 vec4 look(vec2 p){
   vec4 c = skin(p);
+  if (reaction.y > 0.) {
+    vec2 uv = (plain - vec2(420.,720.)) / vec2(560.,440.);
+    if (uv.x>0. && uv.x<1. && uv.y>0. && uv.y<1.) {
+      vec4 arm = texture2D(hand,uv)*reaction.y;
+      c = arm + c*(1.-arm.a);
+    }
+  }
   // Glasses: fixed to her head, or hanging from her fingers by the hinge.
   vec2 pin = vec2(${PIN.x}., ${PIN.y}.), d = mix(rigid, plain, loose) - pin - hang.xy;
   float cs = cos(hang.z), sn = sin(hang.z);
@@ -181,6 +252,101 @@ void main(){
   let mouthSource = () => ({ open: 0, wide: 0, round: 0 });
 
   const layer = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const zipArm = layer(560, 440);
+  const smooth = (a,b,t) => {
+    const k = Math.max(0, Math.min(1, (t-a)/(b-a)));
+    return k*k*(3-2*k);
+  };
+
+  // All times are relative to the final landing. The pull stays put until
+  // the fingers have closed on it and the arm lets go only after it stops.
+  const ZIP_TRAVEL = 118; // portrait pixels, shared by the tab and the grip
+  const ZIP_DONE = 2.56;
+  // Offline previews and missing or repeated model lines use a rotating backup.
+  const backups = [
+    "Gravity, you sneaky bastard.",
+    "My zipper just tried to launch a solo career.",
+    "You saw nothing. Especially if anyone asks.",
+    "Damn. That was one hell of a systems check.",
+    "I'm billing you for the emergency tailoring.",
+    "Next time, I'm jumping in a damn spacesuit.",
+    "Hell of a way to test the dress code.",
+    "Somebody put that zipper on probation.",
+  ];
+  const recent = [];
+  let backup = Math.floor(Math.random() * backups.length);
+  function reactionLine(quip) {
+    const key = line => line.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    for (let i = 0; i < backups.length && (!quip || recent.includes(key(quip))); i++)
+      quip = backups[backup++ % backups.length];
+    recent.push(key(quip));
+    if (recent.length > 6) recent.shift();
+    return quip;
+  }
+  function zipPose(t) {
+    const open = smooth(0,.5,t) * (1-smooth(1.28,1.92,t));
+    const reach = smooth(.67,1.17,t) * (1-smooth(2.06,ZIP_DONE,t));
+    return {
+      travel: ZIP_TRAVEL * open, reach,
+      shock: smooth(.16,.34,t) * (1-smooth(.8,1.28,t)),
+      look: smooth(.46,.74,t) * (1-smooth(1.88,2.24,t)),
+      grip: smooth(1.1,1.24,t) * (1-smooth(1.95,2.1,t)),
+      arm: smooth(0,.19,reach)
+    };
+  }
+
+  function drawZipArm({ travel, reach, grip }) {
+    const g = zipArm.getContext('2d');
+    g.clearRect(0,0,560,440);
+    g.save();
+    // Rotate about the elbow. At full reach the thumb and index finger
+    // are at (503, 840 + travel), the centre of the tab in vexaJacket.
+    const dy = 966 - (840 + travel);
+    const angle = -1.72 + (1.72 + Math.atan2(dy,282))*reach;
+    const length = Math.hypot(282,dy);
+    g.translate(785-420,966-720);
+    g.rotate(angle);
+    g.translate(-length,0);
+    g.lineJoin = g.lineCap = 'round';
+    function shape(path, fill, stroke='#341e20', width=2.2) {
+      const p = new Path2D(path);
+      g.fillStyle = fill; g.fill(p);
+      if (stroke) { g.strokeStyle=stroke; g.lineWidth=width; g.stroke(p); }
+    }
+    function gradient(y, h, stops) {
+      const grad = g.createLinearGradient(0,y,0,y+h);
+      stops.forEach(([at,c]) => grad.addColorStop(at,c));
+      return grad;
+    }
+    g.shadowColor='rgba(0,0,0,.36)'; g.shadowBlur=10; g.shadowOffsetY=8;
+    const skin = gradient(-35,78,[[0,'#ffe0c3'],[.47,'#efad90'],[1,'#b86550']]);
+    shape('M133 -28 L82 -24 Q59 -38 31 -28 L7 -17 Q-6 -7 1 3 L18 23 Q33 45 67 31 L130 37 Z',skin);
+    g.save();
+    g.translate(99,0);
+    g.scale((length-99)/185,1);
+    const leather=gradient(-56,118,[[0,'#161923'],[.12,'#586675'],[.26,'#161d26'],[.52,'#353e49'],[.76,'#0b0f16'],[1,'#030509']]);
+    shape('M-7 -36 Q8 -45 22 -39 Q48 -52 99 -50 L139 -57 Q186 -69 221 -42 Q247 -14 235 22 Q228 57 193 62 Q149 67 102 54 L27 47 Q3 52 -9 41 Q-20 3 -7 -36Z',leather,'#05070c',3);
+    g.shadowColor='transparent';
+    shape('M27 -33 Q74 -51 128 -39 Q81 -38 49 -25 L30 -21Z','#97aabb80',null);
+    shape('M133 -46 Q182 -24 197 -34 Q174 -16 143 -22 L173 -26Z','#02050c',null);
+    shape('M-8 -37 Q-19 -7 -9 41 L14 45 Q4 7 14 -39Z',leather,'#080b10');
+    shape('M23 18 Q92 29 177 26 L188 29 Q114 36 25 22Z','#030509',null);
+    g.restore();
+    g.shadowColor='transparent';
+    // Curled fingers, then the index finger and thumb over the metal tab.
+    for (let i=0; i<3; i++) {
+      g.save(); g.translate(13+5*i,3+11*i); g.rotate(-.12);
+      shape('M38 -8 L4 -8 Q-8 -7 -5 2 Q-3 8 9 8 L29 9 Q41 8 43 3',gradient(-8,17,[[0,'#ffd1af'],[1,'#d9886d']]));
+      g.restore();
+    }
+    g.save(); g.rotate(.32*(1-grip));
+    shape('M63 -22 Q43 -38 20 -29 L-4 -17 Q-12 -10 -6 -3 Q-2 0 6 -4 L26 -13 L50 -9',skin);
+    g.restore();
+    g.save(); g.translate(0,11*(1-grip));
+    shape('M64 14 Q47 0 23 3 L5 0 Q-5 -1 -5 7 Q-4 14 14 17 L36 21 Q48 24 58 20',skin);
+    shape('M1 4 Q5 2 12 5 L11 11 Q1 11 1 4','#ffdace','#b77869',1);
+    g.restore(); g.restore();
+  }
 
   function startGl() {
     gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false });
@@ -208,10 +374,11 @@ void main(){
     const load = (source) => texture(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source));
     reel = film.map((f) => ({ art: load(f.image), hair: load(f.hair) }));
     textures.art = load(art);
+    textures.zipArm = load(zipArm);
     textures.glass = load(drawGlasses(true)); textures.held = load(drawGlasses(false));
     fingers = hands.map(load);
     ['art', 'from', 'to', 'hairA', 'hairB', 'glass', 'hand', 'popped'].forEach((n, i) => gl.uniform1i(gl.getUniformLocation(program, n), i));
-    u = Object.fromEntries(['view', 't', 'unit', 'roll', 'turn', 'gaze', 'brow', 'swing', 'body', 'blend', 'cloth', 'stretch', 'artH', 'palette', 'undone', 'worn', 'loose', 'raised', 'hang'].map((n) => [n, gl.getUniformLocation(program, n)]));
+    u = Object.fromEntries(['view', 't', 'unit', 'roll', 'turn', 'gaze', 'brow', 'swing', 'body', 'blend', 'cloth', 'zipTravel', 'reaction', 'stretch', 'artH', 'palette', 'undone', 'worn', 'loose', 'raised', 'hang'].map((n) => [n, gl.getUniformLocation(program, n)]));
   }
 
   // Slim dark frames. A layer of their own, so she can blink behind them.
@@ -272,10 +439,22 @@ void main(){
   }
 
   // ---------- gestures ----------
-  function gesture(name) {
+  let releasePending = false, releaseAt = -Infinity;
+  let onZipDone = null;
+  function finishZip(t) {
+    if (releaseAt === -Infinity || t - releaseAt < ZIP_DONE) return;
+    releaseAt = -Infinity;
+    const done = onZipDone;
+    onZipDone = null;
+    done?.();
+  }
+  function gesture(name, requested = true, done = null, quip = '') {
     if (name === 'jump') {
       if (clock - jumpAt > 1.2) {
         jumpAt = clock; popNext = true;
+        releasePending = requested && !!currentHead()?.full;
+        onZipDone = releasePending && done ? () => done(reactionLine(quip)) : null;
+        releaseAt = -Infinity;
         hops = Math.random() < energy[3] ? 1 + Math.floor(Math.random() * (energy[4] - 1)) : 0;
       }
     }
@@ -286,6 +465,10 @@ void main(){
   }
 
   function jolt() {
+    if (releasePending) {
+      releasePending = false;
+      releaseAt = clock;
+    }
     if (clip || film.length !== FRAMES) return;
     if (currentHead()?.full) return;
     if (kept) return;
@@ -392,6 +575,9 @@ void main(){
     if (name !== selected) {
       if (currentHead()?.full || profiles[name]?.full) { clip = null; at = 0; since = 0; }
       popNext = false;
+      releasePending = false;
+      releaseAt = -Infinity;
+      onZipDone = null;
       noticed = false; popAt = -9;
     }
     selected = name;
@@ -508,23 +694,27 @@ void main(){
     const ease = (rate) => 1 - Math.exp(-rate * dt);
     // When it pops she looks down at it, then up at you with a smirk.
     const e = t - popAt, smirk = noticed && e > 1.5 && e < 3.2;
-    const m = MOODS[smirk && mood === 'neutral' ? 'smug' : mood];
-    for (const k of Object.keys(m)) if (k !== 'own') cur[k] += (m[k] - cur[k]) * ease(7);
 
     if (t > nextIdle) {
       if (busy()) nextIdle = t + 6;
-      else { const x = Math.random(); gesture(x < energy[2] ? 'jump' : 'hair'); }
+      else { const x = Math.random(); gesture(x < energy[2] ? 'jump' : 'hair', false); }
     }
     moveArms(dt);
     if (hops && t - jumpAt > .72) { hops--; jumpAt = t - .2; }
     if (popNext && !hops && t - jumpAt > .68) { popNext = false; jolt(); }
+    finishZip(t);
+    const elapsed = t - releaseAt, pose = zipPose(elapsed);
+    // This expression is local to the action. setMood('surprised') would
+    // trigger a second jump and overwrite her conversational mood.
+    const m = pose.shock > .12 ? MOODS.surprised : MOODS[smirk && mood === 'neutral' ? 'smug' : mood];
+    for (const k of Object.keys(m)) if (k !== 'own') cur[k] += (m[k] - cur[k]) * ease(7+pose.shock*15);
     canvas.classList.toggle('full-portrait', !!currentHead()?.full);
     const box = canvas.getBoundingClientRect(), css = box.width / (W + PAD * 2);
     let gx = Math.tanh((cursor.x - box.left - (MID + PAD) * css) / 420), gy = Math.tanh((cursor.y - box.top - 290 * css) / 360);
     if (cur.look > .1) { gx += (.7 - gx) * cur.look; gy += (-.8 - gy) * cur.look; }
     if (cur.look < -.1) { gx += (-.7 - gx) * -cur.look; gy += (.6 - gy) * -cur.look; }
     const shown = now();
-    glance += ((noticed && e > .15 && e < 1.5 ? 1 : 0) - glance) * ease(7);
+    glance += ((noticed && e > .15 && e < 1.5 ? 1 : pose.look) - glance) * ease(9);
     quirk += ((noticed && e > .3 && e < 3.2 ? 1 : 0) - quirk) * ease(9);
     grin += ((smirk ? 1 : 0) - grin) * ease(8);
     gx *= (1 - glance) * (1 - grin); gy *= 1 - grin; gy += (1.25 - gy) * glance;
@@ -533,8 +723,9 @@ void main(){
     const talking = t - lastSound < .45;
     cur.hx += (gx + Math.sin(t * .7) * .12 - cur.hx) * ease(4);
     cur.hy += (gy + Math.sin(t * .9) * .1 + mouth.open * .3 - cur.hy) * ease(4);
-    cur.open += (Math.max(mouth.open, talking ? 0 : cur.rest) - cur.open) * ease(32);
-    for (const k of ['wide', 'round']) cur[k] += (mouth[k] - cur[k]) * ease(20);
+    cur.open += (Math.max(mouth.open, talking ? 0 : cur.rest, pose.shock*.76) - cur.open) * ease(32);
+    cur.wide += (mouth.wide - cur.wide) * ease(20);
+    cur.round += (Math.max(mouth.round, pose.shock) - cur.round) * ease(20);
     cur.drawn += ((talking || m.own ? 1 : 0) - cur.drawn) * ease(22);
 
     // Hair is a loose spring pulled by the head, the jump and a toss.
@@ -549,7 +740,7 @@ void main(){
     }
     canvas.style.translate = `0 ${-((jump.y + (film.length > 1 ? LIFT : 0)) * css).toFixed(2)}px`;
 
-    if (t > nextBlink) { blinkAt = t; nextBlink = t + (Math.random() < .15 ? .3 : 2 + Math.random() * 4); }
+    if (t > nextBlink && pose.shock < .05) { blinkAt = t; nextBlink = t + (Math.random() < .15 ? .3 : 2 + Math.random() * 4); }
     const b = (t - blinkAt) / .19, blink = b >= 0 && b < 1 ? Math.sin(b * Math.PI) : 0;
     paintFace(Math.max(blink, cur.lids));
 
@@ -561,6 +752,13 @@ void main(){
     const blend = bold ? Math.max(0, 1 - (secs - since) / .035) : 0;
     use(1, a.art); use(2, z.art); use(3, a.hair); use(4, z.hair); const spec = holdGlasses();
     use(5, spec.loose ? textures.held : textures.glass); use(6, fingers[shown - LOW] || textures.held); use(7, (reel[POPPED] || a).art); use(0, textures.art);
+    if (pose.arm > 0) {
+      drawZipArm(pose);
+      use(6, textures.zipArm);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, zipArm);
+      use(0, textures.art);
+    }
+    gl.uniform2f(u.reaction, pose.shock, pose.arm);
     gl.uniform1f(u.worn, spec.worn); gl.uniform1f(u.loose, spec.loose); gl.uniform3f(u.hang, ...spec.hang);
     gl.uniform1f(u.raised, fingers[shown - LOW] ? 1 - blend : 0);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, FACE.x, FACE.y, gl.RGBA, gl.UNSIGNED_BYTE, face);
@@ -572,16 +770,19 @@ void main(){
     gl.uniform1f(u.cloth, noticed ? pop * 6 : 0);
     gl.uniform1f(u.undone, undone ? 1 : 0);
     // The rest of her reacts too: a startled shrug, then a lean to look.
-    const startled = e < .3 ? (noticed ? 1 : .5) : 0;
+    const startled = e < .3 ? (noticed ? 1 : .5) : pose.shock;
     const leanTo = startled * -12 + glance * 9 - grin * 7, liftTo = startled * 20;
     for (let i = 0; i < 4; i++) {
       const h = dt / 4;
       body.vx += ((leanTo - body.x) * 110 - body.vx * 11) * h; body.x += body.vx * h;
       body.vy += ((liftTo - body.y) * 190 - body.vy * 12) * h; body.y += body.vy * h;
     }
-    gl.uniform2f(u.body, body.x, body.y);
-    gl.uniform1f(u.stretch, jump.stretch);
+    // Use the jump's vertical translation alone for the full portrait.
+    const full = currentHead()?.full;
+    gl.uniform2f(u.body, full ? 0 : body.x, full ? 0 : body.y);
+    gl.uniform1f(u.stretch, full ? 1 : jump.stretch);
     gl.uniform1f(u.artH, art.height);
+    gl.uniform1f(u.zipTravel, pose.travel);
     gl.uniform1f(u.palette, currentHead()?.palette ?? 0);
     gl.uniform2f(u.swing, Math.max(-34, Math.min(34, swing.x)), Math.max(-34, Math.min(34, swing.y)));
     gl.uniform1f(u.roll, tossing * .05 + cur.hx * .02 + cur.roll + (glance - grin) * .03 + Math.sin(t * .6) * .006);
@@ -623,7 +824,7 @@ void main(){
     },
     setMood(name) {
       if (!MOODS[name]) return;
-      if (name !== mood && name === 'surprised') gesture('jump');
+      if (name !== mood && name === 'surprised') gesture('jump', false);
       mood = name;
     },
     gesture,

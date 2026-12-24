@@ -30,6 +30,9 @@ class WakeWord {
     this.reset();
   }
 
+  // The user pressed the mic button: that was all.
+  done() { if (this.state === 'command') this.finish(true); }
+
   setCharacter(character) {
     const pattern = character === 'Vexa' ? VEXA : character === 'Jinx' ? JINX : NAME;
     if (this.pattern !== pattern) { this.pattern = pattern; this.reset(); }
@@ -40,6 +43,7 @@ class WakeWord {
     this.state = 'idle';            // idle | maybe | skip | command | finishing
     this.frames = [];
     this.quiet = 0;
+    this.loud = 0;                  // how loud the speaker is
     this.checking = false;
   }
 
@@ -55,7 +59,10 @@ class WakeWord {
   feed(samples) {
     const level = Math.sqrt(samples.reduce((s, v) => s + v * v, 0) / samples.length);
     this.floor += (level - this.floor) * (level < this.floor ? .3 : .004); // the room's background noise
-    const voice = level > Math.max(.008, this.floor * 2.5);
+    this.loud = level > this.loud ? this.loud + (level - this.loud) * .3 : this.loud * .981; // fades fast: Windows makes the first word much louder than the rest
+    // Once she is named, only sound near the speaker's own loudness counts, so a TV
+    // or people further away don't keep her listening.
+    const voice = level > Math.max(.008, this.floor * 2.5, this.state === 'command' ? this.loud * .3 : 0);
     this.quiet = voice ? 0 : this.quiet + samples.length / this.rate;
     if (this.state === 'finishing') return level;
     if (this.state === 'skip') { if (this.quiet >= .35) this.reset(); return level; }
@@ -72,7 +79,7 @@ class WakeWord {
     } else if (this.state === 'command') {
       const more = this.voiced(this.frames.slice(this.known)) >= 2;
       this.waited += samples.length / this.rate;
-      if (((more || this.rest) && this.quiet >= .8) || this.seconds() > 30) this.finish(more);
+      if (((more || this.rest) && this.quiet >= .8) || this.seconds() > 20) this.finish(more);
       else if (!more && !this.rest && this.waited > 6) { this.reset(); this.onGiveUp(); }
     }
     return level;
@@ -142,7 +149,7 @@ const Wake = (() => {
       const node = ctx.createScriptProcessor(1024, 1, 1);
       node.onaudioprocess = (e) => {
         // She must not wake herself, and the mic button has its own recording.
-        if (options.blocked()) { blockedUntil = performance.now() + 400; if (word.state !== 'idle') { const was = word.state; word.reset(); if (was === 'command') options.onGiveUp(); } return; }
+        if (options.blocked()) { blockedUntil = performance.now() + 400; if (word.state !== 'idle') drop(); return; }
         if (performance.now() < blockedUntil) return;
         const level = word.feed(new Float32Array(e.inputBuffer.getChannelData(0)));
         if (word.state === 'command') options.onLevel(Math.min(1, level * 10));
@@ -154,9 +161,15 @@ const Wake = (() => {
       retry = setTimeout(start, 30000); // no microphone yet, or not allowed
     }
   }
+  // Stop in the middle of anything, and say so if she looked like she was listening.
+  function drop() {
+    const was = word?.state;
+    word?.reset();
+    if (was === 'command' || was === 'finishing') options.onGiveUp();
+  }
   function stop() {
     clearTimeout(retry);
-    word?.reset();
+    drop();
     stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
     ctx?.close();
     stream = ctx = null;
@@ -166,6 +179,8 @@ const Wake = (() => {
     setup(o) { options = o; word = new WakeWord({ check, onWake: o.onWake, onCommand: o.onCommand, onGiveUp: o.onGiveUp }); },
     enable(on, character) { word.setCharacter(character); wanted = on; if (on) start(); else stop(); },
     reset() { word?.reset(); },
+    done() { word?.done(); },
+    get active() { return word?.state === 'command'; },
     heard(m) { const done = waiting.get(m.id); if (done) done(m); return Boolean(done) || String(m.id).startsWith('wake'); },
     failed() { for (const done of [...waiting.values()]) done({ type: 'error' }); },
     get on() { return Boolean(stream); },

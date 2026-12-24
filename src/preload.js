@@ -4,6 +4,7 @@ const on = (channel) => (fn) => { ipcRenderer.on(channel, (_e, data) => fn(data)
 contextBridge.exposeInMainWorld('cleo', {
   ask: (id, text) => ipcRenderer.send('ask', { id, text }),
   stop: () => ipcRenderer.send('stop'),
+  rememberReaction: line => ipcRenderer.send('reaction', line),
   speak: (id, text) => ipcRenderer.send('speak', { id, text }),
   answerApproval: (id, ok) => ipcRenderer.send('approval:answer', { id, ok }),
   hush: () => ipcRenderer.send('hush'),

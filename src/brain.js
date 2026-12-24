@@ -154,8 +154,8 @@ function explain(err) {
   if (err instanceof OpenAI.AuthenticationError) return { error: "That API key got rejected. Check it in my settings.", needsKey: true };
   if (err instanceof OpenAI.PermissionDeniedError) return { error: "Your API account isn't allowed to use that model. Try another one in settings." };
   if (err instanceof OpenAI.NotFoundError) return { error: "I couldn't find that model. Pick another one in settings." };
+  if (err.code === 'insufficient_quota' || /no credits|exceeded your current quota/i.test(err.message)) return { error: "Your OpenAI account is out of credits. Top it up and I'm all yours." };
   if (err instanceof OpenAI.RateLimitError) {
-    if (err.code === 'insufficient_quota') return { error: "Your OpenAI account is out of credits. Top it up and I'm all yours." };
     return { error: "We've hit the rate limit. Give it a minute, then ask me again." };
   }
   if (err instanceof OpenAI.APIConnectionError) return { error: "I can't reach the net. Is your connection up?" };

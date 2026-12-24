@@ -15,6 +15,7 @@ for (const dir of ['..', '../..']) {
 
 // Only the character scales; text and buttons stay readable at every size.
 const SIZES = { tiny: { label: 'Tiny', scale: .3 }, smaller: { label: 'Extra small', scale: .38 }, small: { label: 'Small', scale: .48 }, medium: { label: 'Medium', scale: .62 }, large: { label: 'Large', scale: 1 } };
+const ENERGY = { calm: 'Calm', normal: 'Normal', lively: 'Lively' }; // how much she moves when left alone
 function layout() { // top: her head's distance from the window's bottom edge
   const { scale } = SIZES[settings.size];
   const k = scale * .5218; // screen pixels per artwork pixel
@@ -40,11 +41,12 @@ const writeJson = (name, data) => fs.writeFileSync(file(name), JSON.stringify(da
 
 let settings;
 function loadSettings() {
-  settings = { model: DEFAULT_MODEL, voice: 'af_bella', speech: true, volume: .4, wake: true, glasses: true, size: 'medium', corner: null, openaiKey: null, places: { 'P drive': 'P:\\' }, nicknames: { 'P drive': ['my directory', 'personal directory'] }, ...readJson('settings.json', {}) };
+  settings = { model: DEFAULT_MODEL, voice: 'af_bella', speech: true, volume: .4, wake: true, glasses: true, energy: 'normal', size: 'medium', corner: null, openaiKey: null, places: { 'P drive': 'P:\\' }, nicknames: { 'P drive': ['my directory', 'personal directory'] }, ...readJson('settings.json', {}) };
   if (!MODELS[settings.model]) settings.model = DEFAULT_MODEL;
   if (!VOICES[settings.voice]) settings.voice = 'af_bella';
   if (!(settings.volume >= 0 && settings.volume <= 1)) settings.volume = .4;
   if (!SIZES[settings.size]) settings.size = 'medium';
+  if (!ENERGY[settings.energy]) settings.energy = 'normal';
   delete settings.position; // replaced by corner
 }
 const saveSettings = () => writeJson('settings.json', settings);
@@ -54,7 +56,7 @@ function apiKey() {
 }
 // The key itself never goes to the UI, only whether one exists.
 const publicSettings = () => ({
-  model: settings.model, voice: settings.voice, speech: settings.speech, volume: settings.volume, wake: settings.wake, glasses: settings.glasses, size: settings.size, layout: layout(),
+  model: settings.model, voice: settings.voice, speech: settings.speech, volume: settings.volume, wake: settings.wake, glasses: settings.glasses, energy: settings.energy, energies: ENERGY, size: settings.size, layout: layout(),
   sizes: Object.fromEntries(Object.entries(SIZES).map(([k, { label }]) => [k, label])),
   hasKey: Boolean(settings.openaiKey || process.env.OPENAI_API_KEY), models: MODELS, voices: VOICES,
 });
@@ -180,6 +182,7 @@ function trayMenu() {
     { label: 'Show / hide', click: toggle },
     { label: 'Back to corner', click: () => { settings.corner = null; saveSettings(); win.setBounds(placement()); } },
     { label: 'Size', submenu: Object.entries(SIZES).map(([key, { label }]) => ({ label, type: 'radio', checked: settings.size === key, click: () => resize(key) })) },
+    { label: 'Energy', submenu: Object.entries(ENERGY).map(([key, label]) => ({ label, type: 'radio', checked: settings.energy === key, click: () => { settings.energy = key; saveSettings(); send('settings', publicSettings()); } })) },
     { label: 'Glasses', type: 'checkbox', checked: settings.glasses, click: (item) => wearGlasses(item.checked) },
     { label: 'Listen for "Hey Cleo"', type: 'checkbox', checked: settings.wake, click: (item) => { settings.wake = item.checked; saveSettings(); send('settings', publicSettings()); } },
     { type: 'separator' },
@@ -300,6 +303,7 @@ function wireIpc() {
     if (VOICES[patch.voice]) settings.voice = patch.voice;
     if (typeof patch.speech === 'boolean') settings.speech = patch.speech;
     if (typeof patch.glasses === 'boolean') settings.glasses = patch.glasses;
+    if (Object.hasOwn(ENERGY, patch.energy ?? '')) settings.energy = patch.energy;
     if (typeof patch.wake === 'boolean') settings.wake = patch.wake;
     if (patch.volume >= 0 && patch.volume <= 1) settings.volume = Number(patch.volume);
     if (typeof patch.key === 'string' && patch.key.trim()) {

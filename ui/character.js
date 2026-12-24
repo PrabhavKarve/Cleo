@@ -40,6 +40,7 @@ vec2 source(vec2 p){
   p -= (wave * gust + vec2(swing.x, swing.y) + vec2(side * abs(swing.y) * .35, 0.)) * w;
   // Folded forearms and sleeves bob after a landing.
   p.y -= swing.y * .3 * (blob(p, vec2(225., 900.), vec2(110., 90.)) + blob(p, vec2(820., 900.), vec2(110., 90.)));
+  p.y -= swing.y * .32 * (blob(p, vec2(408., 522.), vec2(32., 42.)) + blob(p, vec2(634., 522.), vec2(32., 42.))); // collar tips flick
   // Cloth and fingers near the button: x spreads or closes it, y lifts both hands,
   // z moves one hand against the other.
   float near = blob(p, vec2(525., 815.), vec2(90., 60.)), hands = blob(p, vec2(440., 855.), vec2(75., 60.)), other = blob(p, vec2(605., 855.), vec2(75., 60.));
@@ -96,6 +97,10 @@ void main(){
     shy:       { raise: 5,  tilt: 1.8, lids: .18, smile: .8, rest: 0,  blush: 1,  roll: -.03, own: 1, look: -1 },
   };
 
+  // How lively she is when left alone: seconds between moves (from, to), the share of
+  // them that are jumps, how often a jump turns into several, and how many at most.
+  const ENERGY = { calm: [40, 70, .3, 0, 1], normal: [10, 16, .7, .4, 2], lively: [6, 10, .75, .6, 3] };
+
   // Clips are lists of [film frame, seconds, bold]. Bold steps are big, so they blend
   // into the next drawing; all other frames are shown whole, never see-through.
   const run = (a, b, s) => Array.from({ length: Math.abs(b - a) + 1 }, (_, i) => [a + Math.sign(b - a) * i, s]);
@@ -114,7 +119,7 @@ void main(){
   let clip = null, at = 0, since = 0, glance = 0; // clip playing, step in it, seconds on that step, how far she looks down
   let hands = [], fingers = []; // raised-hand pictures and their textures
   const now = () => (clip ? clip[at][0] : 0);
-  let jumpAt = -9, tossAt = -9, nextIdle = 14, busy = () => false;
+  let energy = ENERGY.normal, hops = 0, jumpAt = -9, tossAt = -9, nextIdle = 14, busy = () => false;
   const swing = { x: 0, y: 0, vx: 0, vy: 0 }; let wanted = null, wearing = true, lastHx = 0, lastHop = 0, clock = 0;
   const cur = { ...MOODS.neutral, hx: 0, hy: 0, open: 0, wide: 0, round: 0, drawn: 0 };
   let mood = 'neutral', cursor = { x: 0, y: 0 }, last = 0, lastSound = -9;
@@ -215,13 +220,13 @@ void main(){
 
   // ---------- gestures ----------
   function gesture(name) {
-    if (name === 'jump') { if (clock - jumpAt > 1.2) jumpAt = clock; }
+    if (name === 'jump') { if (clock - jumpAt > 1.2) { jumpAt = clock; hops = Math.random() < energy[3] ? 1 + Math.floor(Math.random() * (energy[4] - 1)) : 0; } }
     else if (name === 'hair') tossAt = clock;
     else if (name === 'button' && film.length === FRAMES) {
       if (clip) return; // finish the current one first
       play(BUTTON);
     } else return;
-    nextIdle = clock + 12 + Math.random() * 16;
+    nextIdle = clock + energy[0] + Math.random() * (energy[1] - energy[0]);
   }
 
   function play(steps) { clip = steps; at = 0; since = 0; }
@@ -243,7 +248,7 @@ void main(){
   // Where the glasses are: on her face, in her fingers, or out of sight.
   function holdGlasses() {
     const f = now(), swap = clip === OFF || clip === ON, taken = at > clip?.findIndex((s) => s[0] === FACED);
-    if (!swap || (clip === OFF ? !taken : at >= clip.findIndex((s) => s[0] === FACED))) return { worn: swap || wearing ? 1 : 0, loose: 0, hang: [0, 0, 0] };
+    if (!swap || (clip === OFF ? !taken : at >= clip.findIndex((s) => s[0] === FACED))) return { worn: swap || wearing ? 1 : 0, loose: 0, hang: [0, Math.max(-4, Math.min(4, swing.y * .14)), 0] }; // they hop on her nose
     const away = clip.findIndex((s) => s[0] === AWAY);
     if (clip === OFF ? at > away : at < away) return { worn: 0, loose: 1, hang: [0, 0, 0] };
     let [x, y] = TIPS[f - LOW];
@@ -369,7 +374,7 @@ void main(){
 
     if (t > nextIdle) {
       if (busy()) nextIdle = t + 6;
-      else { const x = Math.random(); gesture(x < .45 ? 'jump' : x < .75 ? 'button' : 'hair'); }
+      else { const x = Math.random(); gesture(x < energy[2] ? 'jump' : x < (1 + energy[2]) / 2 ? 'button' : 'hair'); }
     }
     moveArms(dt);
     const box = canvas.getBoundingClientRect(), css = box.width / (W + PAD * 2);
@@ -389,6 +394,7 @@ void main(){
     cur.drawn += ((talking || m.own ? 1 : 0) - cur.drawn) * ease(22);
 
     // Hair is a loose spring pulled by the head, the jump and a toss.
+    if (hops && t - jumpAt > .72) { hops--; jumpAt = t - .2; } // straight from landing into the next hop
     const jump = hop(t - jumpAt), toss = (t - tossAt) / .7;
     const tossing = toss >= 0 && toss < 1 ? Math.sin(toss * Math.PI * 2) : 0;
     const pullX = -(cur.hx - lastHx) / dt * 9 - tossing * 40, pullY = Math.max(-60, Math.min(60, (jump.y - lastHop) / dt * .11));
@@ -464,6 +470,7 @@ void main(){
     },
     gesture,
     setGlasses(on) { if (wanted === null) wearing = on; wanted = on; }, // she takes them off or puts them on by hand
+    setEnergy(name) { const e = ENERGY[name] || ENERGY.normal; if (e !== energy) { energy = e; nextIdle = Math.min(nextIdle, clock + e[1]); } },
     setBusy(fn) { busy = fn; }, // no idle gestures while she is needed
     lookAt(p) { cursor = p; },
     setMouthSource(fn) { mouthSource = fn; },

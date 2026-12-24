@@ -345,7 +345,7 @@ $('cleo').addEventListener('lostpointercapture', () => {
 });
 
 // ---------- settings ----------
-function applySize(s) { config = s; Speech.setVolume(s.volume); useWake(s.wake); Character.setGlasses(s.glasses); for (const k of ['width', 'height', 'top']) document.documentElement.style.setProperty(`--${k}`, `${s.layout[k]}px`); }
+function applySize(s) { config = s; Speech.setVolume(s.volume); useWake(s.wake); Character.setGlasses(s.glasses); Character.setEnergy(s.energy); for (const k of ['width', 'height', 'top']) document.documentElement.style.setProperty(`--${k}`, `${s.layout[k]}px`); }
 cleo.onSettings(applySize);
 async function openSettings() {
   textBox(false);
@@ -354,6 +354,7 @@ async function openSettings() {
   fill('model', config.models, config.model);
   fill('voice', config.voices, config.voice);
   fill('size', config.sizes, config.size);
+  fill('energy', config.energies, config.energy);
   $('volume').value = Math.round(config.volume * 100);
   $('speech').checked = config.speech;
   $('wake').checked = config.wake;
@@ -369,10 +370,10 @@ $('cancel').addEventListener('click', () => { $('settings').hidden = true; });
 $('settings').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
-    config = await cleo.setSettings({ key: $('key').value, model: $('model').value, voice: $('voice').value, size: $('size').value, speech: $('speech').checked, volume: $('volume').value / 100, wake: $('wake').checked, glasses: $('glasses').checked });
+    config = await cleo.setSettings({ key: $('key').value, model: $('model').value, voice: $('voice').value, size: $('size').value, energy: $('energy').value, speech: $('speech').checked, volume: $('volume').value / 100, wake: $('wake').checked, glasses: $('glasses').checked });
     Speech.setVolume(config.volume);
     useWake(config.wake);
-    Character.setGlasses(config.glasses);
+    Character.setGlasses(config.glasses); Character.setEnergy(config.energy);
     $('key').value = '';
     $('settings').hidden = true;
     speakLine('[happy] Got it. Signal is looking good.');

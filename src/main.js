@@ -267,9 +267,9 @@ function wireIpc() {
   ipcMain.handle('art', () => {
     const ui = path.join(__dirname, '..', 'ui');
     const read = (name) => { try { return fs.readFileSync(path.join(ui, 'poses', `${name}.webp`)); } catch { return null; } };
-    const poses = Object.fromEntries(['collar_mid', 'collar', 'lapel', 'fold_mid', 'fold'].map((n) => [n, read(n)]));
+    const poses = Array.from({ length: 27 }, (_, i) => read(`arms_${String(i).padStart(2, '0')}`));
     const base = read('base');
-    return base && Object.values(poses).every(Boolean) ? { base, poses } : { base: fs.readFileSync(path.join(ui, 'cleo.png')), poses: null };
+    return base && poses.every(Boolean) ? { base, poses } : { base: fs.readFileSync(path.join(ui, 'cleo.png')), poses: null };
   });
   ipcMain.handle('settings:get', publicSettings);
   ipcMain.handle('settings:set', (_e, patch) => {

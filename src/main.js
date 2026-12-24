@@ -1,11 +1,13 @@
-const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, safeStorage, screen, session, shell, utilityProcess } = require('electron');
+const { app, BrowserWindow, desktopCapturer, Tray, Menu, globalShortcut, ipcMain, nativeImage, safeStorage, screen, session, shell, utilityProcess } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { Brain, MODELS, DEFAULT_MODEL } = require('./brain');
 const { Toolbox } = require('./tools');
 const { fileTools } = require('./tools/files');
 const { windowTools } = require('./tools/windows');
+const { systemTools } = require('./tools/system');
 const { gestureTool } = require('./tools/gesture');
+const { Folders } = require('./tools/folders');
 const { Explorer } = require('./tools/explorer');
 
 // .env may sit in this folder or the one above it. Existing variables win.
@@ -232,19 +234,51 @@ function approve(request, signal) {
 function logAction(entry) {
   try { fs.appendFileSync(file('activity.log'), JSON.stringify({ time: new Date().toISOString(), ...entry }) + '\n'); } catch (err) { console.error('Activity log:', err.message); }
 }
-let files, explorer;
+// Saves a picture of every screen, without Cleo in it.
+async function capture() {
+  const folder = path.join(app.getPath('pictures'), 'Screenshots');
+  fs.mkdirSync(folder, { recursive: true });
+  const d = new Date(), two = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.${two(d.getSeconds())}`;
+  const files = [];
+  win.setContentProtection(true); // hides her from the capture only
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    for (const [i, display] of screen.getAllDisplays().entries()) {
+      const { width, height } = display.size, k = display.scaleFactor;
+      const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: Math.round(width * k), height: Math.round(height * k) } });
+      const source = sources.find((s) => s.display_id === String(display.id)) || (sources.length === 1 ? sources[0] : null);
+      if (!source || source.thumbnail.isEmpty()) continue;
+      const to = path.join(folder, `Screenshot ${stamp}${i ? ` (screen ${i + 1})` : ''}.png`);
+      fs.writeFileSync(to, source.thumbnail.toPNG());
+      files.push(to);
+    }
+  } finally { win.setContentProtection(false); }
+  return files;
+}
+// Every drive that answers, so a sleeping network drive can't hold her up.
+async function drives() {
+  const all = await Promise.all([...'CDEFGHIJKLMNOPQRSTUVWXYZ'].map((l) => Promise.race([
+    fs.promises.access(`${l}:\\`).then(() => `${l}:\\`, () => null), new Promise((resolve) => setTimeout(resolve, 1000, null)),
+  ])));
+  return all.filter(Boolean);
+}
+let files, explorer, folders;
 function startBrain() {
   explorer = new Explorer();
+  folders = new Folders();
+  setTimeout(async () => { const d = await drives(); if (!folders.worker) folders.start(d); }, 5000); // after she has settled in
   files = fileTools({
-    explorer,
-    places: { ...settings.places, Desktop: app.getPath('desktop'), Documents: app.getPath('documents'), Downloads: app.getPath('downloads') },
-    nicknames: settings.nicknames,
+    explorer, drives, folders,
+    places: { ...settings.places, Desktop: app.getPath('desktop'), Documents: app.getPath('documents'), Downloads: app.getPath('downloads'), Pictures: app.getPath('pictures'), Music: app.getPath('music'), Videos: app.getPath('videos'), 'Home folder': app.getPath('home') },
+    nicknames: { Pictures: ['gallery'], ...settings.nicknames },
     openPath: (p) => shell.openPath(p),
   });
   const windows = windowTools({ desktop: explorer });
+  const system = systemTools({ desktop: explorer, capture, openPath: (p) => shell.openPath(p), saveFolder: path.join(app.getPath('documents'), 'Saved by Cleo') });
   brain = new Brain({
     load: () => readJson('memory.json', []), save: (h) => writeJson('memory.json', h),
-    toolbox: new Toolbox({ tools: [...files.tools, ...windows.tools, gestureTool(move)], approve, log: logAction }), state: async () => { await Promise.all([files.sync(), windows.sync()]); return { ...windows.state(), ...files.state() }; },
+    toolbox: new Toolbox({ tools: [...files.tools, ...windows.tools, ...system.tools, gestureTool(move)], approve, log: logAction }), state: async () => { await Promise.all([files.sync(), windows.sync()]); return { ...windows.state(), ...files.state() }; },
   });
 }
 
@@ -332,6 +366,6 @@ else {
     setInterval(stayOnTop, 200);
     if (!globalShortcut.register(HOTKEY, talk)) console.warn(`${HOTKEY} is already used by another app`);
   });
-  app.on('will-quit', () => { globalShortcut.unregisterAll(); tts?.kill(); ears?.kill(); explorer?.close(); });
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); tts?.kill(); ears?.kill(); explorer?.close(); folders?.close(); });
   app.on('window-all-closed', () => app.quit());
 }

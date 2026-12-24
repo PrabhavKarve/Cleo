@@ -2,9 +2,10 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const { plain, score, inSystem, isCloudFolder, asFolder } = require('./names');
 
 const MAX_LIST = 60, MAX_FOUND = 20;
-const SEARCH_MS = 6000, AFTER_HIT_MS = 600, SIZE_MS = 3000;
+const SEARCH_MS = 8000, AFTER_HIT_MS = 600, NEW_MS = 2500, SIZE_MS = 3000;
 
 const KINDS = {
   document: ['.pdf', '.doc', '.docx', '.odt', '.rtf', '.txt', '.md', '.epub', '.xls', '.xlsx', '.ods', '.csv', '.ppt', '.pptx', '.odp'],
@@ -24,44 +25,30 @@ const kindOf = (name) => {
   return Object.keys(KINDS).find((k) => KINDS[k].includes(ext)) || 'other';
 };
 const hidden = (name) => /^[.$~]/.test(name) || /^(desktop\.ini|thumbs\.db|system volume information)$/i.test(name);
-const plain = (s) => s.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '');
 const size = (n) => {
   for (const unit of ['bytes', 'KB', 'MB', 'GB']) { if (n < 1024) return `${unit === 'bytes' ? n : n.toFixed(1)} ${unit}`; n /= 1024; }
   return `${n.toFixed(1)} TB`;
 };
 
-function distance(a, b) {
-  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] !== b[j - 1]));
-    row = next;
-  }
-  return row[b.length];
-}
-
-// 0 = no match, 100 = same name. Forgiving, because names arrive by voice.
-function score(wanted, name) {
-  const w = plain(wanted), stem = plain(path.parse(name).name), full = plain(name);
-  if (!w) return 0;
-  if (w === stem || w === full) return 100;
-  if (stem.startsWith(w)) return 85;
-  if (full.includes(w)) return 70;
-  const words = wanted.split(/[\s_\-.]+/).map(plain).filter(Boolean);
-  if (words.length > 1 && words.every((x) => full.includes(x))) return 65;
-  if (w.length >= 4) {
-    const near = 1 - distance(w, stem) / Math.max(w.length, stem.length);
-    if (near >= .72) return Math.round(near * 60);
-  }
-  return 0;
-}
-
 // nicknames: { 'P drive': ['my directory'] } - what the user calls those places.
-// places: { 'P drive': 'P:\\', Downloads: 'C:\\...' } - the only areas she may see.
+// places: { 'P drive': 'P:\\', Downloads: 'C:\\...' } - the user's main places, searched first.
+// drives() -> ['C:\\', ...] lets her see whole drives. Without it, only the places.
+// folders (optional) is the background list of every folder, see folders.js.
 // openPath opens a file, or a folder in a new window. explorer (optional) is the
 // window already on screen: where() tells its folder, go(path) moves it.
-function fileTools({ places, nicknames = {}, openPath, explorer = null }) {
+function fileTools({ places, nicknames = {}, openPath, explorer = null, drives = null, folders = null }) {
   const roots = Object.entries(places).filter(([, p]) => fs.existsSync(p)).map(([label, p]) => ({ label, path: path.resolve(p), real: fs.realpathSync(p), nicknames: nicknames[label] || [] }));
+  let checked = 0;
+  async function findDrives() { // a USB stick may come and go
+    if (!drives || Date.now() - checked < 30000) return;
+    checked = Date.now();
+    const now = await drives();
+    for (let i = roots.length; i--;) if (roots[i].drive && !now.includes(roots[i].path)) roots.splice(i, 1);
+    for (const d of now) if (!roots.some((r) => r.path.toLowerCase() === d.toLowerCase())) roots.push({ label: `${d[0]} drive`, path: d, real: d, nicknames: [], drive: true });
+  }
+  // The part below the nearest of the user's places, so a place kept inside AppData still counts as theirs.
+  const ownPart = (p) => path.relative(roots.filter((r) => within(r.path, p)).reduce((a, r) => (r.path.length > a.length ? r.path : a), path.parse(p).root), p);
+  const driveList = () => [...new Set(roots.map((r) => path.parse(r.path).root))];
   const placeList = () => roots.map((r) => ({ name: r.label, path: r.path, ...(r.nicknames.length && { also_called: r.nicknames }) }));
   // "my personal folder", "the personal drive" and "personal directory" are the same thing.
   const spoken = (s) => plain(s.toLowerCase().replace(/^(the|my)\s+(?=\S+\s)/, '').replace(/\b(folder|dir|drive)$/, 'directory'));
@@ -91,7 +78,8 @@ function fileTools({ places, nicknames = {}, openPath, explorer = null }) {
     return real.toLowerCase() === full.toLowerCase() ? real : full; // real has the proper capitals
   }
 
-  const entries = async (folder) => (await fsp.readdir(folder, { withFileTypes: true })).filter((e) => !hidden(e.name));
+  const read = async (folder) => (await fsp.readdir(folder, { withFileTypes: true })).map((e) => (e.isSymbolicLink() && isCloudFolder(path.join(folder, e.name)) ? asFolder(e) : e));
+  const entries = async (folder) => (await read(folder)).filter((e) => !hidden(e.name));
 
   // Turns what the model asked for into one real path.
   async function resolve(input) {
@@ -104,8 +92,14 @@ function fileTools({ places, nicknames = {}, openPath, explorer = null }) {
       const hit = same.find((e) => e.isDirectory()) || same[0];
       if (hit) return allow(path.join(here, hit.name));
     }
-    const place = roots.find((r) => plain(r.label) === plain(wanted) || plain(r.path) === plain(wanted) || r.nicknames.some((n) => spoken(n) === spoken(wanted)));
+    const placeCalled = (s) => roots.find((r) => plain(r.label) === plain(s) || plain(r.path) === plain(s) || r.nicknames.some((n) => spoken(n) === spoken(s)));
+    const place = placeCalled(wanted);
     if (place) return place.path;
+    const [first, ...rest] = wanted.split(/[\\/]+/); // "Pictures\\Screenshots"
+    if (first && rest.length && !first.includes(':') && !first.startsWith('.') && placeCalled(first)) {
+      const full = path.join(placeCalled(first).path, ...rest);
+      if (fs.existsSync(full)) return allow(full);
+    }
     if (/^[a-z]:/i.test(wanted) || /^[\\/]/.test(wanted)) return allow(/^[a-z]:$/i.test(wanted) ? wanted + '\\' : wanted);
     const base = current();
     const number = wanted.match(/^#?(\d{1,2})\.?$/)?.[1]; // "2" is the second item on screen, unless something here is really called 2
@@ -121,6 +115,7 @@ function fileTools({ places, nicknames = {}, openPath, explorer = null }) {
 
   // Notices when the user clicked into another folder themselves.
   async function sync() {
+    await findDrives();
     const at = await explorer?.where();
     if (!at || at.toLowerCase() === lastSeen?.toLowerCase()) return;
     lastSeen = at;
@@ -160,26 +155,38 @@ function fileTools({ places, nicknames = {}, openPath, explorer = null }) {
     },
     {
       name: 'find',
-      description: 'Search for files or folders by name, kind or date, including subfolders. Tolerates misspelled or misheard names. Results appear on the user\'s screen.',
+      description: 'Search the whole computer for files or folders by name, kind or date, including subfolders. Tolerates misspelled or misheard names. Results appear on the user\'s screen.',
       parameters: object({
         name: text('Words from the name, or null to match any name.'),
         kind: { type: 'string', enum: ['any', 'folder', 'file', ...Object.keys(KINDS)], description: 'What to look for.' },
         extension: text('Exact file extension such as "pdf", or null.'),
-        inside: text('Folder to search in (full path or place name), or null for everywhere allowed.'),
+        inside: text('Folder to search in (full path or place name), or null for everywhere. Use null unless the user named a place.'),
         changed_within_days: { type: ['integer', 'null'], description: 'Only things changed in the last N days, or null.' },
         sort: { type: 'string', enum: ['best_match', 'newest'], description: 'Use newest for "latest" or "recent".' },
       }),
       status: (a) => `Searching for ${a.name || a.extension || a.kind}…`,
       async run(a, { signal }) {
         if (!a.name && !a.extension && !a.changed_within_days && ['any', 'file', 'folder'].includes(a.kind)) throw new Error('Give a name, a kind, an extension or a date to search for.');
-        const starts = a.inside ? [await resolve(a.inside)] : roots.map((r) => r.path);
+        await findDrives();
+        const inside = a.inside ? await resolve(a.inside) : null;
+        // The user's own places first, then whole drives, then where Windows and apps keep things.
+        const turns = inside ? [[inside]] : [roots.filter((r) => !r.drive).map((r) => r.path), roots.filter((r) => r.drive).map((r) => r.path), []];
         const ext = a.extension && '.' + a.extension.toLowerCase().replace(/^\*?\./, '');
         const since = a.changed_within_days ? Date.now() - a.changed_within_days * 864e5 : 0;
         const quick = a.name && a.sort === 'best_match' && !since;
         let deadline = Date.now() + SEARCH_MS, hit = false;
         const found = [], seen = new Set();
-        let queue = starts, complete = true;
-        while (queue.length) { // level by level, so nearby things are found first
+        let complete = true, known = false;
+        if (folders && a.name && !ext && ['any', 'folder'].includes(a.kind)) {
+          const answer = await folders.find(a.name, inside, driveList());
+          const there = await Promise.all((answer?.hits || []).map((h) => fsp.access(h.path).then(() => true, () => false)));
+          for (const [i, h] of (answer?.hits || []).entries()) if (there[i]) found.push({ path: h.path, folder: true, s: h.s });
+          if (quick && found.some((f) => f.s === 100)) { hit = true; deadline = Date.now() + AFTER_HIT_MS; }
+          else if (answer?.ready && a.kind === 'folder') deadline = Date.now() + NEW_MS; // only something brand new can be missing
+          known = quick && a.kind === 'folder' && answer?.ready && found.some((f) => f.s >= 65);
+        }
+        const listedAlready = new Set(found.map((f) => f.path.toLowerCase()));
+        for (let queue = known ? [] : turns.shift(); queue; queue = queue.length ? queue : known ? null : turns.shift()) { // level by level, so nearby things are found first
           const next = [];
           for (let i = 0; i < queue.length; i += 32) {
             if (signal?.aborted) throw new Error('Stopped.');
@@ -192,12 +199,12 @@ function fileTools({ places, nicknames = {}, openPath, explorer = null }) {
               for (const e of items) {
                 if (e.isSymbolicLink()) continue;
                 const isDir = e.isDirectory(), full = path.join(dir, e.name);
-                if (isDir && !NOISE.has(e.name.toLowerCase())) next.push(full);
+                if (isDir && !NOISE.has(e.name.toLowerCase())) (!inside && turns.length && inSystem(e.name) ? turns.at(-1) : next).push(full);
                 if (a.kind === 'folder' ? !isDir : a.kind !== 'any' && isDir) continue;
                 if (KINDS[a.kind] && !KINDS[a.kind].includes(path.extname(e.name).toLowerCase())) continue;
                 if (ext && (isDir || path.extname(e.name).toLowerCase() !== ext)) continue;
                 const s = a.name ? score(a.name, e.name) : 1;
-                if (s) found.push({ path: full, folder: isDir, s });
+                if (s && !listedAlready.has(full.toLowerCase())) found.push({ path: full, folder: isDir, s });
                 // The name matched exactly: look only a moment longer for twins.
                 if (s === 100 && quick && !hit) { hit = true; deadline = Math.min(deadline, Date.now() + AFTER_HIT_MS); }
               }
@@ -206,11 +213,15 @@ function fileTools({ places, nicknames = {}, openPath, explorer = null }) {
           if (!complete) break;
           queue = next;
         }
-        found.sort((x, y) => y.s - x.s);
-        let best = found;
+        // Same name in several places: the user's own come before the system's, then the least buried.
+        for (const f of found) { f.system = inSystem(ownPart(f.path)); f.depth = f.path.split(path.sep).length; }
+        found.sort((x, y) => y.s - x.s || x.system - y.system || x.depth - y.depth);
+        const own = Math.max(0, ...found.filter((f) => !f.system).map((f) => f.s));
+        let best = inside ? found : found.filter((f) => !f.system || f.s > own);
+        const buried = found.length - best.length;
         if (since || a.sort === 'newest') {
           // A weak spelling match must not win just because it is newer.
-          if (a.name && found.length && !since) best = found.filter((f) => f.s >= Math.min(65, found[0].s));
+          if (a.name && best.length && !since) { const enough = Math.min(65, best[0].s); best = best.filter((f) => f.s >= enough); }
           for (let i = 0; i < best.length; i += 64) {
             if (signal?.aborted) throw new Error('Stopped.');
             await Promise.all(best.slice(i, i + 64).map(async (f) => { try { f.time = (await fsp.stat(f.path)).mtimeMs; } catch { f.time = 0; } }));
@@ -224,6 +235,7 @@ function fileTools({ places, nicknames = {}, openPath, explorer = null }) {
           result: {
             matches: best.length,
             items: top.map((f) => ({ path: f.path, type: f.folder ? 'folder' : 'file', ...(f.time && { changed: new Date(f.time).toLocaleString() }) })),
+            ...(buried > 0 && { also_in_system_folders: buried }),
             ...(!complete && { note: hit ? 'Stopped early after an exact match; there may be others deeper down.' : 'The search ran out of time, so there may be more. Searching inside a specific folder is more thorough.' }),
           },
           show: top.length ? { title: `${best.length} found`, items: top.map((f) => f.path), more: best.length - top.length } : null,
@@ -245,7 +257,7 @@ function fileTools({ places, nicknames = {}, openPath, explorer = null }) {
           if (signal?.aborted) throw new Error('Stopped.');
           await Promise.all(stack.splice(-32).map(async (dir) => {
             let items;
-            try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+            try { items = await read(dir); } catch { return; }
             await Promise.all(items.map(async (e) => {
               if (e.isSymbolicLink()) return;
               if (e.isDirectory()) { folders++; stack.push(path.join(dir, e.name)); return; }
@@ -306,4 +318,4 @@ function fileTools({ places, nicknames = {}, openPath, explorer = null }) {
   };
 }
 
-module.exports = { fileTools, score };
+module.exports = { fileTools };

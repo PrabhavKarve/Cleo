@@ -29,7 +29,7 @@ class Toolbox {
         this.log({ tool: name, args, approval: ok ? 'allowed' : 'refused', about: request.detail });
         return ok && !signal?.aborted;
       };
-      outcome = await tool.run(args, { signal, approve, said });
+      outcome = await tool.run(args, { signal, approve, said, onStatus });
       this.log({ tool: name, args, ok: true });
     } catch (err) {
       outcome = { result: { error: err.message } };

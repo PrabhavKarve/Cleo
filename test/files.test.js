@@ -116,3 +116,28 @@ run('bad calls come back as errors, never crashes', async ({ box, call }) => {
   assert.match((await call('delete_everything')).error, /no tool/);
   assert.ok((await box.call('open', '{oops')).result.error);
 });
+
+test('whole drives: finds folders anywhere, the user\'s own first', async () => {
+  const { Folders } = require('../src/tools/folders');
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cleo-'))), drive = path.join(base, 'd') + path.sep, own = path.join(drive, 'Me');
+  for (const p of ['Me/Pictures/Screenshots', 'Windows/Screenshots', 'Games/Riot/Deep/Maps', 'Me/.config/tool', 'ProgramData/OnlyHere']) fs.mkdirSync(path.join(drive, p), { recursive: true });
+  const folders = new Folders();
+  try {
+    for (const list of [null, folders]) { // by walking, and with the list
+      const files = fileTools({ places: { Me: own, Pictures: path.join(own, 'Pictures') }, drives: async () => [drive], folders: list && { find: (n, i) => folders.find(n, i, [drive]) }, openPath: async () => '' });
+      const box = new Toolbox({ tools: files.tools, approve: async () => true });
+      const find = async (name, inside = null) => (await box.call('find', JSON.stringify({ name, kind: 'folder', extension: null, inside, changed_within_days: null, sort: 'best_match' }))).result;
+      if (list) for (let i = 0; i < 50 && !(await folders.find('x', null, [drive]))?.ready; i++) await new Promise((r) => setTimeout(r, 50));
+      const shots = await find('screenshots');
+      assert.deepEqual(shots.items.map((i) => i.path), [path.join(own, 'Pictures', 'Screenshots')]); assert.equal(shots.also_in_system_folders, 1);
+      assert.equal((await find('maps')).items[0].path, path.join(drive, 'Games', 'Riot', 'Deep', 'Maps'));
+      assert.equal((await find('only here')).items[0].path, path.join(drive, 'ProgramData', 'OnlyHere'));
+      assert.equal((await find('maps', own)).matches, 0);
+      if (list) assert.equal((await find('tool')).items[0].path, path.join(own, '.config', 'tool'));
+      fs.mkdirSync(path.join(drive, 'Games', 'Brand new'), { recursive: true });
+      assert.equal((await find('brand new')).matches, 1); // made after the list was
+      fs.rmSync(path.join(drive, 'Games', 'Brand new'), { recursive: true });
+      assert.equal((await box.call('open', JSON.stringify({ path: 'Pictures\\Screenshots', new_window: false }))).result.opened, path.join(own, 'Pictures', 'Screenshots'));
+    }
+  } finally { folders.close(); fs.rmSync(base, { recursive: true, force: true }); }
+});

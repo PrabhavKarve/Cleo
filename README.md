@@ -9,7 +9,7 @@ A retro-cyberpunk desktop companion for Windows. Double-click `Start Cleo.cmd` (
 | File | What it does |
 |---|---|
 | `src/brain.js` | LLM calls, personality prompt, conversation memory |
-| `src/tools/` | What she can do. `index.js` runs tools and asks permission; `files.js` looks around and opens files; `explorer.js` moves the File Explorer window already on screen; `windows.js` knows the front window and closes or switches windows |
+| `src/tools/` | What she can do. `index.js` runs tools and asks permission; `files.js` looks around and opens files; `folders.js` keeps a list of every folder so they are found at once; `explorer.js` moves the File Explorer window already on screen; `windows.js` knows the front window and closes or switches windows; `system.js` takes screenshots, starts Chrome, Notepad or Word, and closes everything or shuts down |
 | `src/voice.js` | Local Kokoro speech (model cached in `models/`) |
 | `src/ears.js`, `ui/mic.js` | Local Whisper speech recognition and recording |
 | `src/main.js` | Window, tray, hotkey, settings |
@@ -19,6 +19,6 @@ A retro-cyberpunk desktop companion for Windows. Double-click `Start Cleo.cmd` (
 
 Conversation history, settings and `activity.log` (everything she did) are stored in `%APPDATA%\cleo`.
 
-She can only see `P:\`, Desktop, Documents and Downloads. To change the drives, edit `places` in `settings.json`. She asks before opening any file type that could run code, and before closing browsers, terminals and code editors. The app and title of the front window go to the AI with each question. Say "Hey Cleo" or "Cleo" to talk without clicking. Her name is recognised on this PC; turn it off in the tray menu or settings. Run the tests with `npm test`.
+She can look through every drive, but only at names, sizes and dates, never inside files. Windows and app folders come last in searches. `places` in `settings.json` are the drives or folders she searches first. She asks before opening any file type that could run code, before closing browsers, terminals and code editors, and before closing everything or shutting down. Shutting down saves Word, Excel and PowerPoint files first (untitled ones go to `Documents\Saved by Cleo`), never forces an app to close, and can be cancelled during a 20-second countdown. The app and title of the front window go to the AI with each question. Say "Hey Cleo" or "Cleo" to talk without clicking. Her name is recognised on this PC; turn it off in the tray menu or settings. Run the tests with `npm test`.
 
 The artwork (`ui/cleo.png`, 1024x940, and `ui/tray.png`, 32x32) is not included in this repository. Add both files before starting.

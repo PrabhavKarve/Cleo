@@ -39,8 +39,8 @@ class Explorer {
   async where() { const a = await this.request({}, 1500); return a?.found ? a.path : null; }
   // Moves that window. False if there is none, so the caller can open one.
   async go(folder) { return Boolean((await this.request({ go: folder }, 4000))?.found); }
-  // Every normal window except Cleo's own, front to back.
-  async list() { return (await this.request({ list: true, skip: process.pid }, 1500))?.windows || []; }
+  // Every normal window except Cleo's own, front to back. Null if Windows didn't answer.
+  async list() { return (await this.request({ list: true, skip: process.pid }, 1500))?.windows ?? null; }
   // Is any other window covering this one?
   above(hwnd) { return this.request({ above: hwnd }, 1500); }
   act(hwnd, pid, act) { return this.request({ act, hwnd, pid }, 2000); }

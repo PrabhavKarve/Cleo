@@ -1,6 +1,7 @@
 // Cleo's rig: a painted portrait bent by a shader for breathing, hair, head turns,
 // brows and gaze. The mouth and eyelids are repainted on top. Below the neck she is a
-// strip of film: frame 0 has her arms folded, the last has both hands on her collar.
+// strip of film: doing up her shirt button, or lifting a hand to take her glasses off.
+// A raised hand is also drawn on its own, so it can pass in front of face and glasses.
 // All coordinates are pixels in the portrait.
 const Character = (() => {
   const W = 1024, H = 1060, PAD = 24;              // PAD leaves room for movement
@@ -11,15 +12,21 @@ const Character = (() => {
   const SKIN = '#fde8d3';
   const GLASS = { x: 390, y: 222, w: 260, h: 90 }; // where her glasses sit
 
+  const PIN = { x: 633, y: 251 };                 // the hinge she holds them by
+  const REACH = { x: 560, y: 130, w: 464, h: 930 }; // the area a raised hand can cover
+
   const VERT = 'attribute vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }';
   const FRAG = `precision highp float;
-uniform sampler2D art, from, to, hairA, hairB, glass; uniform float worn; uniform vec2 view, gaze, brow, turn, swing; uniform float t, unit, roll, blend, tug, stretch, artH;
+uniform sampler2D art, from, to, hairA, hairB, glass, hand; uniform float worn, loose, raised; uniform vec3 hang; uniform vec2 view, gaze, brow, turn, swing; uniform float t, unit, roll, blend;
+uniform vec3 cloth; uniform float stretch, artH;
 const vec4 FACE = vec4(${FACE.x}., ${FACE.y}., ${FACE.x + FACE.w}., ${FACE.y + FACE.h}.);
 const vec2 SIZE = vec2(${W}., ${H}.);
+vec2 plain; // where a point sits in the artwork
 vec2 rigid; // where a point sits on the head before the face itself moves
 float blob(vec2 p, vec2 c, vec2 r){ vec2 d = (p - c) / r; return exp(-dot(d, d)); }
 vec2 source(vec2 p){
-  p.y = SIZE.y - (SIZE.y - p.y) / stretch; // crouching and springing up
+  p.y = SIZE.y - (SIZE.y - p.y) / stretch; // crouching and springing up, wider as she gets shorter
+  p.x = ${MID} + (p.x - ${MID}) * sqrt(stretch);
   // Idle sway and breathing: shoulders and chest rise, the waist barely moves.
   p.x -= sin(t * .8) * 4. * (1. - p.y / 1000.);
   p.y += sin(t * 1.7) * 3.2 * (1. - .8 * smoothstep(560., 900., p.y));
@@ -31,9 +38,12 @@ vec2 source(vec2 p){
   float gust = .65 + .35 * sin(t * .37) * sin(t * .23 + 1.);
   vec2 wave = vec2(sin(t * 1.25 - p.y * .011 + p.x * .004) * 11. + sin(t * 2.3 - p.y * .021 + side) * 4.5, sin(t * 1.6 + p.x * .012) * 3.5);
   p -= (wave * gust + vec2(swing.x, swing.y) + vec2(side * abs(swing.y) * .35, 0.)) * w;
-  // Both hands pull the lower collar straight, and the cloth follows.
-  float grip = blob(p, vec2(395., 655.), vec2(75., 105.)) + blob(p, vec2(644., 655.), vec2(75., 105.));
-  p -= vec2(side * .45, 1.) * tug * grip;
+  // Folded forearms and sleeves bob after a landing.
+  p.y -= swing.y * .3 * (blob(p, vec2(225., 900.), vec2(110., 90.)) + blob(p, vec2(820., 900.), vec2(110., 90.)));
+  // Cloth and fingers near the button: x spreads or closes it, y lifts both hands,
+  // z moves one hand against the other.
+  float near = blob(p, vec2(525., 815.), vec2(90., 60.)), hands = blob(p, vec2(440., 855.), vec2(75., 60.)), other = blob(p, vec2(605., 855.), vec2(75., 60.));
+  p -= vec2((p.x - 525.) * .02 * cloth.x * near, -cloth.y * (near + hands + other) * .6 + cloth.z * (hands - other));
   // The head turns around the neck and fades out into the collar.
   float h = 1. - smoothstep(390., 530., p.y);
   vec2 pivot = vec2(${MID}, 440.), d = p - pivot;
@@ -48,7 +58,7 @@ vec2 source(vec2 p){
   return p;
 }
 vec4 skin(vec2 p){
-  vec2 q = source(p);
+  vec2 q = plain = source(p);
   if (q.x < 0. || q.y < 0. || q.x > SIZE.x || q.y > artH) return vec4(0.);
   vec2 at = q / vec2(SIZE.x, artH);
   // The live face is only painted into the main picture.
@@ -59,10 +69,14 @@ vec4 skin(vec2 p){
 }
 vec4 look(vec2 p){
   vec4 c = skin(p);
-  vec2 g = (rigid - vec2(${GLASS.x}., ${GLASS.y}.)) / vec2(${GLASS.w}., ${GLASS.h}.);
-  if (g.x < 0. || g.y < 0. || g.x > 1. || g.y > 1.) return c;
-  vec4 lens = texture2D(glass, g) * worn;
-  return lens + c * (1. - lens.a);
+  // Glasses: fixed to her head, or hanging from her fingers by the hinge.
+  vec2 pin = vec2(${PIN.x}., ${PIN.y}.), d = mix(rigid, plain, loose) - pin - hang.xy;
+  float cs = cos(hang.z), sn = sin(hang.z);
+  vec2 g = (pin + vec2(cs * d.x + sn * d.y, cs * d.y - sn * d.x) - vec2(${GLASS.x}., ${GLASS.y}.)) / vec2(${GLASS.w}., ${GLASS.h}.);
+  if (g.x > 0. && g.y > 0. && g.x < 1. && g.y < 1.) { vec4 lens = texture2D(glass, g) * worn; c = lens + c * (1. - lens.a); }
+  vec2 f = (plain - vec2(${REACH.x}., ${REACH.y}.)) / vec2(${REACH.w}., ${REACH.h}.);
+  if (f.x > 0. && f.y > 0. && f.x < 1. && f.y < 1.) { vec4 fingers = texture2D(hand, f) * raised; c = fingers + c * (1. - fingers.a); }
+  return c;
 }
 void main(){
   vec2 p = vec2(gl_FragCoord.x, view.y - gl_FragCoord.y) * unit - ${PAD}.;
@@ -82,15 +96,26 @@ void main(){
     shy:       { raise: 5,  tilt: 1.8, lids: .18, smile: .8, rest: 0,  blush: 1,  roll: -.03, own: 1, look: -1 },
   };
 
-  // Seconds from one film frame to the next. Uncrossing takes big steps, so it needs
-  // longer; the frames after it barely differ, so they pass quickly.
-  const pace = (i) => (i < 2 ? .12 : i < 5 ? .02 : .036);
+  // Clips are lists of [film frame, seconds, bold]. Bold steps are big, so they blend
+  // into the next drawing; all other frames are shown whole, never see-through.
+  const run = (a, b, s) => Array.from({ length: Math.abs(b - a) + 1 }, (_, i) => [a + Math.sign(b - a) * i, s]);
+  // She notices the open button, uncrosses her arms, does it up and goes back.
+  const POPPED = 1, HOLD = 16, LOOSE = 30, BUTTON = [[POPPED, .75], [2, .085, 1], [3, .085, 1], ...run(4, 15, .036), [HOLD, 1.7], ...run(17, 28, .036), [29, .085, 1], [LOOSE, .085, 1]];
+  // Glasses off: the hand rises (31 to 42), takes them, lowers them out of sight (43)
+  // and returns. Putting them on is the same clip backwards.
+  const LOW = 31, FACED = 42, AWAY = 43, FRAMES = 44;
+  const OFF = [[LOOSE, .09, 1], ...run(LOW, 34, .04), ...run(35, 41, .04), [FACED, .5], ...run(41, 36, .045), [35, .4], ...run(34, 32, .045), [LOW, .06, 1], [AWAY, .55, 1], [LOW, .09, 1], [LOOSE, .09, 1]];
+  const ON = [...OFF].reverse();
+  // Where her fingertips are in frames 31 to 43.
+  const TIPS = [[754, 699], [748, 636], [741, 573], [734, 505], [727, 436], [722, 425], [710, 396], [692, 357], [671, 318], [650, 285], [635, 262], [629, 253], [870, 1190]];
 
   let canvas, art, gl, u, face, fx, eyes;
   let film = [], reel = [], textures = {}; // film: { image, alpha, hair }, reel: { art, hair }
-  let at = 0, going = 0, hold = 0, holdFor = 1; // position in the film, direction, time left at the collar
+  let clip = null, at = 0, since = 0, glance = 0; // clip playing, step in it, seconds on that step, how far she looks down
+  let hands = [], fingers = []; // raised-hand pictures and their textures
+  const now = () => (clip ? clip[at][0] : 0);
   let jumpAt = -9, tossAt = -9, nextIdle = 14, busy = () => false;
-  const swing = { x: 0, y: 0, vx: 0, vy: 0 }; let glasses = true, worn = 1, lastHx = 0, lastHop = 0, clock = 0;
+  const swing = { x: 0, y: 0, vx: 0, vy: 0 }; let wanted = null, wearing = true, lastHx = 0, lastHop = 0, clock = 0;
   const cur = { ...MOODS.neutral, hx: 0, hy: 0, open: 0, wide: 0, round: 0, drawn: 0 };
   let mood = 'neutral', cursor = { x: 0, y: 0 }, last = 0, lastSound = -9;
   let nextBlink = 2, blinkAt = -1;
@@ -124,13 +149,14 @@ void main(){
     const load = (source) => texture(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source));
     reel = film.map((f) => ({ art: load(f.image), hair: load(f.hair) }));
     textures.art = load(art);
-    textures.glass = texture(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, drawGlasses()));
-    ['art', 'from', 'to', 'hairA', 'hairB', 'glass'].forEach((n, i) => gl.uniform1i(gl.getUniformLocation(program, n), i));
-    u = Object.fromEntries(['view', 't', 'unit', 'roll', 'turn', 'gaze', 'brow', 'swing', 'blend', 'tug', 'stretch', 'artH', 'worn'].map((n) => [n, gl.getUniformLocation(program, n)]));
+    textures.glass = load(drawGlasses(true)); textures.held = load(drawGlasses(false));
+    fingers = hands.map(load);
+    ['art', 'from', 'to', 'hairA', 'hairB', 'glass', 'hand'].forEach((n, i) => gl.uniform1i(gl.getUniformLocation(program, n), i));
+    u = Object.fromEntries(['view', 't', 'unit', 'roll', 'turn', 'gaze', 'brow', 'swing', 'blend', 'cloth', 'stretch', 'artH', 'worn', 'loose', 'raised', 'hang'].map((n) => [n, gl.getUniformLocation(program, n)]));
   }
 
   // Slim dark frames. A layer of their own, so she can blink behind them.
-  function drawGlasses() {
+  function drawGlasses(onFace) {
     const k = 2, c = layer(GLASS.w * k, GLASS.h * k), g = c.getContext('2d');
     g.scale(k, k); g.translate(MID - GLASS.x, -GLASS.y);
     g.lineCap = g.lineJoin = 'round';
@@ -155,6 +181,7 @@ void main(){
     }
     g.strokeStyle = '#1c181d'; g.lineWidth = 3.4; // bridge
     g.beginPath(); g.moveTo(-20, 252); g.quadraticCurveTo(0, 243, 20, 252); g.stroke();
+    if (!onFace) return c;
     // The loose strand across her face falls in front of them.
     g.globalCompositeOperation = 'destination-out'; g.translate(-MID, 0); g.lineWidth = 6.5; g.strokeStyle = 'rgba(0,0,0,.9)';
     g.beginPath(); g.moveTo(480, 222); g.lineTo(469, 255); g.lineTo(459.5, 277); g.lineTo(447, 300); g.stroke();
@@ -190,32 +217,51 @@ void main(){
   function gesture(name) {
     if (name === 'jump') { if (clock - jumpAt > 1.2) jumpAt = clock; }
     else if (name === 'hair') tossAt = clock;
-    else if (name === 'collar' && film.length > 1) {
-      if (going || hold > 0) return; // finish the current one first
-      going = 1;
+    else if (name === 'button' && film.length === FRAMES) {
+      if (clip) return; // finish the current one first
+      play(BUTTON);
     } else return;
-    nextIdle = clock + 25 + Math.random() * 35;
+    nextIdle = clock + 12 + Math.random() * 16;
   }
 
+  function play(steps) { clip = steps; at = 0; since = 0; }
+
   function moveArms(dt) {
-    if (hold > 0) { if ((hold -= dt) <= 0) going = -1; return; }
-    const end = film.length - 1;
-    while (going && dt > 0) {
-      const i = going > 0 ? Math.floor(at) : Math.ceil(at) - 1, left = going > 0 ? i + 1 - at : at - i;
-      const need = left * pace(i);
-      if (dt < need) { at += going * dt / pace(i); return; }
-      dt -= need; at = going > 0 ? i + 1 : i;
-      if (at >= end) { going = 0; hold = holdFor = 2.2 + Math.random() * .8; } else if (at <= 0) going = 0;
+    if (!clip && wanted !== null && wanted !== wearing) {
+      if (film.length === FRAMES) play(wanted ? ON : OFF); else wearing = wanted;
     }
+    if (!clip) return;
+    since += dt;
+    while (clip && since >= clip[at][1]) {
+      since -= clip[at][1];
+      if (++at < clip.length) continue;
+      if (clip !== BUTTON) wearing = clip === ON;
+      clip = null; at = 0;
+    }
+  }
+
+  // Where the glasses are: on her face, in her fingers, or out of sight.
+  function holdGlasses() {
+    const f = now(), swap = clip === OFF || clip === ON, taken = at > clip?.findIndex((s) => s[0] === FACED);
+    if (!swap || (clip === OFF ? !taken : at >= clip.findIndex((s) => s[0] === FACED))) return { worn: swap || wearing ? 1 : 0, loose: 0, hang: [0, 0, 0] };
+    const away = clip.findIndex((s) => s[0] === AWAY);
+    if (clip === OFF ? at > away : at < away) return { worn: 0, loose: 1, hang: [0, 0, 0] };
+    let [x, y] = TIPS[f - LOW];
+    if (f === AWAY) { // the last stretch down, or the first one up
+      const k = clip === OFF ? Math.min(1, since / .2) : Math.min(1, (clip[at][1] - since) / .2);
+      [x, y] = TIPS[0].map((v, i) => v + (TIPS[AWAY - LOW][i] - v) * k);
+    }
+    const lean = f === AWAY ? -1.25 : f < 35 ? -1.25 + .075 * (f - LOW) : -.95 * (FACED - f) / 7;
+    return { worn: 1, loose: 1, hang: [x - PIN.x, y - PIN.y, lean] };
   }
 
   // Height above the ground and body stretch over one jump.
   function hop(s) {
-    if (s < 0 || s > 1.05) return { y: 0, stretch: 1 };
+    if (s < 0 || s > 1.9) return { y: 0, stretch: 1 };
     if (s < .2) return { y: 0, stretch: 1 - .045 * Math.sin((s / .2) * Math.PI / 2) };
     if (s < .66) { const k = (s - .2) / .46; return { y: 88 * 4 * k * (1 - k), stretch: 1 + .03 * Math.cos(k * Math.PI) ** 2 - .045 * Math.max(0, 1 - k * 9) }; }
-    const k = (s - .66) / .39;
-    return { y: 0, stretch: 1 - .05 * Math.sin(Math.min(1, k * 1.4) * Math.PI) * (1 - k) };
+    const k = s - .66; // she lands softly and springs back a few times
+    return { y: 0, stretch: 1 - .075 * Math.exp(-k * 3.6) * Math.sin(k * 15) * Math.min(1, (1.9 - s) * 4) };
   }
 
   // Cut out each eye with soft edges, plus a skin patch of the same shape.
@@ -323,13 +369,16 @@ void main(){
 
     if (t > nextIdle) {
       if (busy()) nextIdle = t + 6;
-      else { const x = Math.random(); gesture(x < .6 ? 'collar' : x < .9 ? 'hair' : 'jump'); }
+      else { const x = Math.random(); gesture(x < .45 ? 'jump' : x < .75 ? 'button' : 'hair'); }
     }
     moveArms(dt);
     const box = canvas.getBoundingClientRect(), css = box.width / (W + PAD * 2);
     let gx = Math.tanh((cursor.x - box.left - (MID + PAD) * css) / 420), gy = Math.tanh((cursor.y - box.top - 290 * css) / 360);
     if (cur.look > .1) { gx += (.7 - gx) * cur.look; gy += (-.8 - gy) * cur.look; }
     if (cur.look < -.1) { gx += (-.7 - gx) * -cur.look; gy += (.6 - gy) * -cur.look; }
+    const shown = now();
+    glance += ((clip === BUTTON && shown <= HOLD && (at || since > .15) ? 1 : 0) - glance) * ease(7);
+    gx *= 1 - glance; gy += (1.25 - gy) * glance;
     const mouth = mouthSource();
     if (mouth.open > .02) lastSound = t;
     const talking = t - lastSound < .45;
@@ -359,17 +408,21 @@ void main(){
     if (canvas.width !== px || canvas.height !== py) { canvas.width = px; canvas.height = py; }
     gl.viewport(0, 0, px, py);
     const use = (unit, id) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, id); };
-    const a = reel[Math.floor(at)], z = reel[Math.ceil(at)];
-    use(1, a.art); use(2, z.art); use(3, a.hair); use(4, z.hair); use(5, textures.glass); use(0, textures.art);
-    worn += ((glasses ? 1 : 0) - worn) * ease(9);
-    gl.uniform1f(u.worn, worn);
+    const [, secs, bold] = clip?.[at] || [], a = reel[shown], z = reel[clip?.[at + 1]?.[0] || 0];
+    const blend = bold ? Math.max(0, 1 - (secs - since) / .035) : 0;
+    use(1, a.art); use(2, z.art); use(3, a.hair); use(4, z.hair); const spec = holdGlasses();
+    use(5, spec.loose ? textures.held : textures.glass); use(6, fingers[shown - LOW] || textures.held); use(0, textures.art);
+    gl.uniform1f(u.worn, spec.worn); gl.uniform1f(u.loose, spec.loose); gl.uniform3f(u.hang, ...spec.hang);
+    gl.uniform1f(u.raised, fingers[shown - LOW] ? 1 - blend : 0);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, FACE.x, FACE.y, gl.RGBA, gl.UNSIGNED_BYTE, face);
     gl.uniform2f(u.view, px, py);
     gl.uniform1f(u.unit, (W + PAD * 2) / px);
     gl.uniform1f(u.t, t);
-    gl.uniform1f(u.blend, at % 1);
-    const held = hold > 0 ? 1 - hold / holdFor : 0; // two soft tugs while she holds the collar
-    gl.uniform1f(u.tug, 11 * Math.sin(held * Math.PI * 2) ** 2);
+    gl.uniform1f(u.blend, blend);
+    // The cloth gives as the button pops; then her fingers work it through and pull it snug.
+    const pop = shown === POPPED ? Math.exp(-since * 6) * Math.cos(since * 24) : 0, held = shown === HOLD ? since : 0;
+    const work = held > .1 && held < 1.1 ? Math.sin((held - .1) * Math.PI) : 0, snug = held > 1.1 ? Math.sin((held - 1.1) / .6 * Math.PI) : 0;
+    gl.uniform3f(u.cloth, pop * 6 - snug * 3, snug * 5 + work * 1.5, work * 4 * Math.sin(held * 17));
     gl.uniform1f(u.stretch, jump.stretch);
     gl.uniform1f(u.artH, art.height);
     gl.uniform2f(u.swing, Math.max(-34, Math.min(34, swing.x)), Math.max(-34, Math.min(34, swing.y)));
@@ -382,12 +435,13 @@ void main(){
 
   return {
     MOODS: Object.keys(MOODS),
-    async mount(el, { base, poses }) {
+    async mount(el, { base, poses, raised }) {
       canvas = el;
       const open = (bytes) => createImageBitmap(new Blob([bytes]));
       art = await open(base);
       const strips = poses ? await Promise.all(poses.map(open)) : [await createImageBitmap(art, 0, CUT, W, art.height - CUT)];
       film = strips.map(study);
+      hands = poses ? await Promise.all(raised.map(open)) : [];
       face = layer(FACE.w, FACE.h); fx = face.getContext('2d');
       eyes = cutEyes();
       canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
@@ -397,7 +451,7 @@ void main(){
     },
     // True where she is actually painted, so clicks beside her pass through.
     hit(x, y) {
-      const alpha = film[Math.round(at)]?.alpha;
+      const alpha = film[now()]?.alpha;
       if (!alpha) return false;
       const box = canvas.getBoundingClientRect(), k = (W + PAD * 2) / box.width;
       const ax = Math.round((x - box.left) * k - PAD), ay = Math.round((y - box.top) * k - PAD);
@@ -409,7 +463,7 @@ void main(){
       mood = name;
     },
     gesture,
-    setGlasses(on) { glasses = on; },
+    setGlasses(on) { if (wanted === null) wearing = on; wanted = on; }, // she takes them off or puts them on by hand
     setBusy(fn) { busy = fn; }, // no idle gestures while she is needed
     lookAt(p) { cursor = p; },
     setMouthSource(fn) { mouthSource = fn; },

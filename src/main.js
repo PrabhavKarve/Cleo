@@ -14,7 +14,7 @@ for (const dir of ['..', '../..']) {
 }
 
 // Only the character scales; text and buttons stay readable at every size.
-const SIZES = { small: { label: 'Small', scale: .48 }, medium: { label: 'Medium', scale: .62 }, large: { label: 'Large', scale: 1 } };
+const SIZES = { tiny: { label: 'Tiny', scale: .3 }, smaller: { label: 'Extra small', scale: .38 }, small: { label: 'Small', scale: .48 }, medium: { label: 'Medium', scale: .62 }, large: { label: 'Large', scale: 1 } };
 function layout() { // top: her head's distance from the window's bottom edge
   const { scale } = SIZES[settings.size];
   const k = scale * .5218; // screen pixels per artwork pixel
@@ -144,6 +144,28 @@ function resize(size) {
   tray.setContextMenu(trayMenu());
 }
 
+function wearGlasses(on) {
+  if (settings.glasses === on) return false;
+  settings.glasses = on;
+  saveSettings();
+  send('settings', publicSettings());
+  tray.setContextMenu(trayMenu());
+  return true;
+}
+
+// Moves she was asked for. Returns a note when there was nothing to do.
+function move(name) {
+  if (name === 'glasses_off' || name === 'glasses_on') return wearGlasses(name === 'glasses_on') ? null : 'Already so.';
+  if (name === 'smaller' || name === 'bigger') {
+    const sizes = Object.keys(SIZES), next = sizes[sizes.indexOf(settings.size) + (name === 'bigger' ? 1 : -1)];
+    if (!next) return `Already the ${name === 'bigger' ? 'largest' : 'smallest'} size.`;
+    resize(next);
+    return null;
+  }
+  send('gesture', name);
+  return null;
+}
+
 function buildTray() {
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'ui', 'tray.png')));
   tray.setToolTip('Cleo  (Ctrl+Shift+Space)');
@@ -158,7 +180,7 @@ function trayMenu() {
     { label: 'Show / hide', click: toggle },
     { label: 'Back to corner', click: () => { settings.corner = null; saveSettings(); win.setBounds(placement()); } },
     { label: 'Size', submenu: Object.entries(SIZES).map(([key, { label }]) => ({ label, type: 'radio', checked: settings.size === key, click: () => resize(key) })) },
-    { label: 'Glasses', type: 'checkbox', checked: settings.glasses, click: (item) => { settings.glasses = item.checked; saveSettings(); send('settings', publicSettings()); } },
+    { label: 'Glasses', type: 'checkbox', checked: settings.glasses, click: (item) => wearGlasses(item.checked) },
     { label: 'Listen for "Hey Cleo"', type: 'checkbox', checked: settings.wake, click: (item) => { settings.wake = item.checked; saveSettings(); send('settings', publicSettings()); } },
     { type: 'separator' },
     { label: 'Settings', click: () => { summon(); send('open-settings'); } },
@@ -219,7 +241,7 @@ function startBrain() {
   const windows = windowTools({ desktop: explorer });
   brain = new Brain({
     load: () => readJson('memory.json', []), save: (h) => writeJson('memory.json', h),
-    toolbox: new Toolbox({ tools: [...files.tools, ...windows.tools, gestureTool((name) => send('gesture', name))], approve, log: logAction }), state: async () => { await Promise.all([files.sync(), windows.sync()]); return { ...windows.state(), ...files.state() }; },
+    toolbox: new Toolbox({ tools: [...files.tools, ...windows.tools, gestureTool(move)], approve, log: logAction }), state: async () => { await Promise.all([files.sync(), windows.sync()]); return { ...windows.state(), ...files.state() }; },
   });
 }
 
@@ -267,9 +289,10 @@ function wireIpc() {
   ipcMain.handle('art', () => {
     const ui = path.join(__dirname, '..', 'ui');
     const read = (name) => { try { return fs.readFileSync(path.join(ui, 'poses', `${name}.webp`)); } catch { return null; } };
-    const poses = Array.from({ length: 27 }, (_, i) => read(`arms_${String(i).padStart(2, '0')}`));
+    const strip = (name, length) => Array.from({ length }, (_, i) => read(`${name}_${String(i).padStart(2, '0')}`));
+    const poses = [...strip('arms', 31), ...strip('glass', 13)], raised = strip('hand', 13);
     const base = read('base');
-    return base && poses.every(Boolean) ? { base, poses } : { base: fs.readFileSync(path.join(ui, 'cleo.png')), poses: null };
+    return base && [...poses, ...raised].every(Boolean) ? { base, poses, raised } : { base: fs.readFileSync(path.join(ui, 'cleo.png')), poses: null };
   });
   ipcMain.handle('settings:get', publicSettings);
   ipcMain.handle('settings:set', (_e, patch) => {

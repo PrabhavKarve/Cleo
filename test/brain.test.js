@@ -30,6 +30,19 @@ async function withApi(replies, fn) {
   try { await fn({ ask, brain, requests, ran, heard: () => heard }); } finally { server.closeAllConnections(); server.close(); }
 }
 
+test('switching characters updates identity and preserves memory', () => withApi([{text:'Hello'}, {text:'Hi'}], async ({ ask, requests }) => {
+  await ask('first', { character: 'Jinx' });
+  await ask('second', { character: 'Cleo' });
+  assert.match(requests[0].instructions, /^You are Jinx,/);
+  assert.match(requests[1].instructions, /^You are Cleo,/);
+  assert.ok(requests[1].input.some(item => item.content === 'first'));
+}));
+
+test('Vexa introduces herself with her selected appearance', () => withApi([{text:'Hi'}], async ({ ask, requests }) => {
+  await ask('hello', { character: 'Vexa' });
+  assert.match(requests[0].instructions, /^You are Vexa,.*glossy black zip-up jacket/);
+}));
+
 test('runs a tool, returns its result, then answers', () => withApi([{ tool: 'echo', args: { n: 1 } }, { text: 'Done.' }], async ({ ask, brain, requests, ran, heard }) => {
   assert.deepEqual(await ask('go'), {});
   assert.deepEqual(ran, [{ n: 1 }]);

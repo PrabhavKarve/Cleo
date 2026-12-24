@@ -12,7 +12,7 @@ const DONE = { close: 'closed', minimize: 'minimized', maximize: 'maximized', re
 // model, asked to close an app that isn't open, may pick some other window.
 const split = (s) => s.toLowerCase().normalize('NFKD').replace(/['’]/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const FILLER = new Set(split(`close shut quit exit kill dismiss minimize minimise maximize maximise restore hide switch bring go to down up out of off back front
-  this that it its the a an my me one now please just can could would will you for i want need lets let us hey hi ok okay yes yeah no cleo clio leo
+  this that it its the a an my me one now please just can could would will you for i want need lets let us hey hi ok okay yes yeah no cleo clio leo jinx jinks vexa veksa
   current open opened window windows tab tabs app application program file document screen here thing is in on top again too also microsoft google adobe`));
 // The words that name something, from the part of the sentence about the action.
 function namedIn(said, verb) {

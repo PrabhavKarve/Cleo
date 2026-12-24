@@ -3,6 +3,7 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--text); }
 #cleo { position: absolute; left: 50%; transform: translateX(-50%); top: calc(100% - var(--top)); width: var(--width); height: calc(var(--height) * 1.1215); cursor: grab; } /* taller than the window, so a jump shows more of her, not a cut edge */
+#cleo.full-portrait { width: calc(var(--width) * .85); }
 #cleo:active { cursor: grabbing; }
 .panel { position: absolute; background: rgba(20, 16, 24, .94); border: 1.5px solid var(--cyan); border-radius: 6px; box-shadow: 3px 3px 0 var(--pink); }
 
@@ -46,6 +47,8 @@ button:hover { color: var(--pink); }
 #settings input[type=range] { width: 100%; margin: 2px 0; accent-color: var(--pink); }
 #settings input[type=checkbox] { accent-color: var(--pink); width: 16px; height: 16px; }
 #settings .row button { border: 1px solid var(--cyan); padding: 5px 16px; font-size: 14px; }
+#power { border-top: 1px solid #6b5a66; padding-top: 9px; }
+#settings #power button { padding: 5px 10px; font-size: 13px; }
 #settingsError { margin: 0; color: #ff9db0; font-size: 13px; } #settingsError:empty { display: none; }
 
 /* A small light on the mic button while she listens for her name. */

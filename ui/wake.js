@@ -1,6 +1,11 @@
-// Listens for "Cleo" or "Hey Cleo". Sound is only checked on this PC, and only
+// Listens for the selected character's name, optionally after a greeting. Sound is only checked on this PC, and only
 // what follows her name is ever used. WakeWord does the deciding, Wake the microphone.
 const NAME = /^\W*(?:(?:hey|hi|hello|ok|okay|yo)\W+(?:leo|cl[ei]o\w{0,2}|kl[ei]o)|cl[ei]o\w{0,2}|kl[ei]o)\b[\s,.!?:;…-]*/i;
+
+// The odd spellings are what the speech recogniser really makes of these names.
+const JINX = /^\W*(?:(?:hey|hi|hello|ok|okay|yo)\W+)?(?:j[aeiy]n(?:x|ks|cks)(?:er)?|jink so)\b[\s,.!?:;…-]*/i;
+
+const VEXA = /^\W*(?:(?:hey|hi|hello|ok|okay|yo)\W+)?ve(?:x|ks|cks|cs)(?:a|o|u|ah|er|uh)\b[\s,.!?:;…-]*/i;
 
 // Does this sound repeat like a voice does (80-400 Hz)? Typing, fans and bumps
 // don't, and skipping them saves most of the work.
@@ -20,8 +25,14 @@ class WakeWord {
   // check(samples) -> text. onWake() when named, then onCommand(text) or onGiveUp().
   constructor({ check, onWake, onCommand, onGiveUp, rate = 16000 }) {
     Object.assign(this, { check, onWake, onCommand, onGiveUp, rate });
+    this.pattern = NAME;
     this.floor = .01;
     this.reset();
+  }
+
+  setCharacter(character) {
+    const pattern = character === 'Vexa' ? VEXA : character === 'Jinx' ? JINX : NAME;
+    if (this.pattern !== pattern) { this.pattern = pattern; this.reset(); }
   }
 
   reset() {
@@ -75,7 +86,7 @@ class WakeWord {
     const text = await this.check(this.join(this.frames)).catch(() => '');
     if (run !== this.run) return;
     this.checking = false;
-    const name = text.match(NAME);
+    const name = text.match(this.pattern);
     if (name) {
       this.state = 'command';
       this.rest = text.slice(name[0].length).trim();
@@ -98,7 +109,7 @@ class WakeWord {
       this.state = 'finishing';
       text = await this.check(this.join(this.frames), true).catch(() => '');
       if (run !== this.run) return;
-      text = text.replace(NAME, '').trim();
+      text = text.replace(this.pattern, '').trim();
     }
     this.reset();
     if (/[\p{L}\p{N}]/u.test(text)) this.onCommand(text); else this.onGiveUp();
@@ -153,7 +164,7 @@ const Wake = (() => {
 
   return {
     setup(o) { options = o; word = new WakeWord({ check, onWake: o.onWake, onCommand: o.onCommand, onGiveUp: o.onGiveUp }); },
-    enable(on) { wanted = on; if (on) start(); else stop(); },
+    enable(on, character) { word.setCharacter(character); wanted = on; if (on) start(); else stop(); },
     reset() { word?.reset(); },
     heard(m) { const done = waiting.get(m.id); if (done) done(m); return Boolean(done) || String(m.id).startsWith('wake'); },
     failed() { for (const done of [...waiting.values()]) done({ type: 'error' }); },
@@ -161,4 +172,4 @@ const Wake = (() => {
   };
 })();
 
-if (typeof module !== 'undefined') module.exports = { WakeWord, NAME, hasPitch };
+if (typeof module !== 'undefined') module.exports = { WakeWord, NAME, JINX, VEXA, hasPitch };

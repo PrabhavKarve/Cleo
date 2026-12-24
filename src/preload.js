@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('cleo', {
   appear: () => ipcRenderer.send('appear'),
   hit: (over) => ipcRenderer.send('hit', over),
   drag: (active) => ipcRenderer.send('drag', active),
+  restart: () => ipcRenderer.send('restart'),
+  quit: () => ipcRenderer.send('quit'),
   getArt: () => ipcRenderer.invoke('art'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),

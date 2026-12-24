@@ -36,16 +36,18 @@
   <form id="settings" class="panel" hidden>
     <h1>CLEO//SETTINGS</h1>
     <label>OpenAI API key <input id="key" type="password" autocomplete="off"></label>
+    <label>Character <select id="character"></select></label>
     <label>Brain <select id="model"></select></label>
     <label>Voice <select id="voice"></select></label>
     <label>Size <select id="size"></select></label>
     <label>Energy <select id="energy"></select></label>
     <label>Volume <input id="volume" type="range" min="5" max="100" step="5"></label>
     <label class="row"><input id="speech" type="checkbox"> Speak replies aloud</label>
-    <label class="row"><input id="wake" type="checkbox"> Listen for “Hey Cleo”</label>
+    <label class="row"><input id="wake" type="checkbox"> <span id="wakeLabel">Listen for “Hey Cleo”</span></label>
     <label class="row"><input id="glasses" type="checkbox"> Wear glasses</label>
     <p id="settingsError" role="alert"></p>
     <div class="row"><button type="submit">Save</button><button type="button" id="cancel">Cancel</button></div>
+    <div class="row" id="power"><button type="button" id="restart">Restart Cleo</button><button type="button" id="quit">Stop Cleo</button></div>
   </form>
 
   <script src="character.js"></script>

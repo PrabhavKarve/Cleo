@@ -41,9 +41,14 @@ const readJson = (name, fallback) => {
 };
 const writeJson = (name, data) => fs.writeFileSync(file(name), JSON.stringify(data, null, 2));
 
+const portraitPaths = new Map(['Jinx', 'Vexa']
+  .map(name => [name, path.join(__dirname, '..', 'ui', name === 'Vexa' ? 'vexa.jpeg' : 'jinx.png')])
+  .filter(([, file]) => fs.existsSync(file)));
+const characters = ['Cleo', ...portraitPaths.keys()];
 let settings;
 function loadSettings() {
   settings = { model: DEFAULT_MODEL, voice: 'af_bella', speech: true, volume: .4, wake: true, glasses: true, energy: 'normal', size: 'medium', corner: null, openaiKey: null, places: { 'P drive': 'P:\\' }, nicknames: { 'P drive': ['my directory', 'personal directory'] }, ...readJson('settings.json', {}) };
+  if (!characters.includes(settings.character)) settings.character = 'Cleo';
   if (!MODELS[settings.model]) settings.model = DEFAULT_MODEL;
   if (!VOICES[settings.voice]) settings.voice = 'af_bella';
   if (!(settings.volume >= 0 && settings.volume <= 1)) settings.volume = .4;
@@ -57,8 +62,10 @@ function apiKey() {
   try { return safeStorage.decryptString(Buffer.from(settings.openaiKey, 'base64')); } catch { return null; }
 }
 // The key itself never goes to the UI, only whether one exists.
+const glassesKey = name => name === 'Vexa' ? 'vexaGlasses' : 'glasses';
+const glassesFor = name => settings[glassesKey(name)] === true;
 const publicSettings = () => ({
-  model: settings.model, voice: settings.voice, speech: settings.speech, volume: settings.volume, wake: settings.wake, glasses: settings.glasses, energy: settings.energy, energies: ENERGY, size: settings.size, layout: layout(),
+  characters, character: settings.character, model: settings.model, voice: settings.voice, speech: settings.speech, volume: settings.volume, wake: settings.wake, glasses: glassesFor(settings.character), vexaGlasses: glassesFor("Vexa"), sharedGlasses: glassesFor("Cleo"), energy: settings.energy, energies: ENERGY, size: settings.size, layout: layout(),
   sizes: Object.fromEntries(Object.entries(SIZES).map(([k, { label }]) => [k, label])),
   hasKey: Boolean(settings.openaiKey || process.env.OPENAI_API_KEY), models: MODELS, voices: VOICES,
 });
@@ -149,8 +156,8 @@ function resize(size) {
 }
 
 function wearGlasses(on) {
-  if (settings.glasses === on) return false;
-  settings.glasses = on;
+  if (glassesFor(settings.character) === on) return false;
+  settings[glassesKey(settings.character)] = on;
   saveSettings();
   send('settings', publicSettings());
   tray.setContextMenu(trayMenu());
@@ -166,27 +173,35 @@ function move(name) {
     resize(next);
     return null;
   }
+  if (name === 'button' && settings.character === 'Vexa') return 'This jacket has a zipper, no button to close.';
   send('gesture', name);
   return null;
 }
 
 function buildTray() {
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'ui', 'tray.png')));
-  tray.setToolTip('Cleo  (Ctrl+Shift+Space)');
+  tray.setToolTip(`${settings.character}  (Ctrl+Shift+Space)`);
   tray.on('click', toggle);
   tray.setContextMenu(trayMenu());
+}
+
+// Full paths, as she may have been started with relative ones.
+function restart() {
+  const args = app.isPackaged ? process.argv.slice(1) : [app.getAppPath(), ...process.argv.slice(2)];
+  app.relaunch({ execPath: process.execPath, args });
+  app.quit();
 }
 
 function trayMenu() {
   const autostart = { path: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()] };
   return Menu.buildFromTemplate([
-    { label: 'Talk to Cleo', accelerator: HOTKEY, click: talk },
+    { label: `Talk to ${settings.character}`, accelerator: HOTKEY, click: talk },
     { label: 'Show / hide', click: toggle },
     { label: 'Back to corner', click: () => { settings.corner = null; saveSettings(); win.setBounds(placement()); } },
     { label: 'Size', submenu: Object.entries(SIZES).map(([key, { label }]) => ({ label, type: 'radio', checked: settings.size === key, click: () => resize(key) })) },
     { label: 'Energy', submenu: Object.entries(ENERGY).map(([key, label]) => ({ label, type: 'radio', checked: settings.energy === key, click: () => { settings.energy = key; saveSettings(); send('settings', publicSettings()); } })) },
-    { label: 'Glasses', type: 'checkbox', checked: settings.glasses, click: (item) => wearGlasses(item.checked) },
-    { label: 'Listen for "Hey Cleo"', type: 'checkbox', checked: settings.wake, click: (item) => { settings.wake = item.checked; saveSettings(); send('settings', publicSettings()); } },
+    { label: 'Glasses', type: 'checkbox', checked: glassesFor(settings.character), click: (item) => wearGlasses(item.checked) },
+    { label: `Listen for "Hey ${settings.character}"`, type: 'checkbox', checked: settings.wake, click: (item) => { settings.wake = item.checked; saveSettings(); send('settings', publicSettings()); } },
     { type: 'separator' },
     { label: 'Settings', click: () => { summon(); send('open-settings'); } },
     { label: 'Forget our conversation', click: () => { brain.reset(); files.reset(); send('cleared'); } },
@@ -195,6 +210,7 @@ function trayMenu() {
       click: (item) => app.setLoginItemSettings({ ...autostart, openAtLogin: item.checked }),
     },
     { type: 'separator' },
+    { label: 'Restart', click: restart },
     { label: 'Quit', click: () => app.quit() },
   ]);
 }
@@ -313,9 +329,12 @@ function wireIpc() {
   ipcMain.on('appear', () => { if (!win.isVisible()) win.showInactive(); });
   ipcMain.on('hush', () => tts?.postMessage({ type: 'cancel' }));
   ipcMain.on('stop', () => brain.stop());
+  ipcMain.on('restart', restart);
+  ipcMain.on('quit', () => app.quit());
   ipcMain.on('approval:answer', (_e, { id, ok }) => approvals.get(id)?.(ok === true));
   ipcMain.on('ask', (_e, { id, text }) => {
     brain.ask(String(text), {
+      character: settings.character,
       model: settings.model, apiKey: apiKey(),
       onText: (delta) => send('reply', { type: 'delta', id, delta }),
       onStatus: (text) => send('reply', { type: 'status', id, text }),
@@ -329,14 +348,14 @@ function wireIpc() {
     const strip = (name, length) => Array.from({ length }, (_, i) => read(`${name}_${String(i).padStart(2, '0')}`));
     const poses = [...strip('arms', 31), ...strip('glass', 13)], raised = strip('hand', 13);
     const base = read('base');
-    return base && [...poses, ...raised].every(Boolean) ? { base, poses, raised } : { base: fs.readFileSync(path.join(ui, 'cleo.png')), poses: null };
+    const portraits = Object.fromEntries([...portraitPaths].map(([name, file]) => [name, fs.readFileSync(file)]));
+    return base && [...poses, ...raised].every(Boolean) ? { base, poses, raised, portraits } : { base: fs.readFileSync(path.join(ui, 'cleo.png')), poses: null, portraits };
   });
   ipcMain.handle('settings:get', publicSettings);
   ipcMain.handle('settings:set', (_e, patch) => {
     if (MODELS[patch.model]) settings.model = patch.model;
     if (VOICES[patch.voice]) settings.voice = patch.voice;
     if (typeof patch.speech === 'boolean') settings.speech = patch.speech;
-    if (typeof patch.glasses === 'boolean') settings.glasses = patch.glasses;
     if (Object.hasOwn(ENERGY, patch.energy ?? '')) settings.energy = patch.energy;
     if (typeof patch.wake === 'boolean') settings.wake = patch.wake;
     if (patch.volume >= 0 && patch.volume <= 1) settings.volume = Number(patch.volume);
@@ -344,6 +363,9 @@ function wireIpc() {
       if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows encryption is unavailable, so the key was not saved.');
       settings.openaiKey = safeStorage.encryptString(patch.key.trim()).toString('base64');
     }
+    if (characters.includes(patch.character)) settings.character = patch.character;
+    if (typeof patch.glasses === 'boolean') settings[glassesKey(settings.character)] = patch.glasses;
+    tray.setToolTip(`${settings.character}  (Ctrl+Shift+Space)`);
     saveSettings();
     resize(patch.size);
     tray.setContextMenu(trayMenu());

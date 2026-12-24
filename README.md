@@ -2,8 +2,9 @@
 
 A retro-cyberpunk desktop companion for Windows. Double-click `Start Cleo.cmd` (or run `npm start`).
 
+- Select **Settings → Character → Jinx** or **Vexa** and save to switch characters. All three characters share conversation history, voice, settings and actions. Say “Hey Jinx” or “Hey Vexa” when that character is selected. Cleo is the default. Jinx uses `ui/jinx.png` with Cleo’s animation frames. Vexa uses the complete `ui/vexa.jpeg` portrait with her arms at her sides. Her glasses setting is separate and defaults to off.
 - **Ctrl+Shift+Space** or the mic button to speak; she stops listening when you do. The keyboard icon (or just typing while she has focus) slides out a text box. **Esc** stops her. Drag her to move her.
-- Tray icon: show/hide, size, settings, back to corner, start with Windows, forget the conversation, quit.
+- Tray icon: show/hide, size, settings, back to corner, start with Windows, forget the conversation, restart, quit. Restart and Stop are also at the bottom of the settings.
 - She uses OpenAI. The key is read from `OPENAI_API_KEY` in a `.env` file in this folder or the one above. A key entered under the gear icon takes priority and is stored encrypted.
 
 | File | What it does |

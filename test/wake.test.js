@@ -1,22 +1,47 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { WakeWord, NAME } = require('../ui/wake');
+const { WakeWord, NAME, JINX, VEXA } = require('../ui/wake');
 
 test('recognises her name at the start only', () => {
   for (const t of ['Cleo.', 'Hey Cleo, open it', 'Hey, Clio!', 'Hey Cleove.', 'cleo close this', 'Okay Cleo', 'Hey Leo, stop']) assert.ok(NAME.test(t), t);
   for (const t of ['Clear the table', 'Leo went home', 'I told Cleo about it', 'Cleopatra was a queen', 'Close the door', 'Hey Siri', '']) assert.ok(!NAME.test(t), t);
 });
 
+test('Jinx and Vexa answer to their bare names, also as the recogniser mishears them', () => {
+  for (const t of ['Jinx.', 'Hey Jinx.', 'Janks.', 'Jink so.', 'Jinks!', 'Hey, jinxer.', 'Jinx, open it']) assert.ok(JINX.test(t), t);
+  for (const t of ['Thanks!', 'Jenkins called', 'Jinxed again', 'Junk mail', 'Hey Vexa', 'I told Jinx', '']) assert.ok(!JINX.test(t), t);
+  for (const t of ['Vexa.', 'Hey, Vexo!', 'Vexu!', 'Veksa, stop', 'Vexa, open it']) assert.ok(VEXA.test(t), t);
+  for (const t of ['Hey Alexa', 'Alexa, stop', 'Vexed', 'Texas', 'Hey Jinx', 'I told Vexa', '']) assert.ok(!VEXA.test(t), t);
+});
+
 // Plays a script of [seconds, loud?] and answers each check with the next text.
-async function play(script, answers) {
+async function play(script, answers, character) {
   const log = [];
   const w = new WakeWord({ check: async () => { log.push('check'); return answers.shift() ?? ''; }, onWake: () => log.push('wake'), onCommand: (t) => log.push(`do: ${t}`), onGiveUp: () => log.push('gave up') });
+  w.setCharacter(character);
   for (const [seconds, loud] of script) {
     for (let i = 0; i < (seconds * 16000) / 1024; i++) { w.feed(Float32Array.from({ length: 1024 }, (_, k) => (loud === 'noise' ? Math.random() * .4 - .2 : loud ? .2 * Math.sin(k * .06) : .0005))); await null; await null; await null; }
   }
   await new Promise((r) => setImmediate(r));
   return log;
 }
+test('Jinx responds to her own name and strips it from the final command', async () => {
+  const speech = [[1, false], [1, true], [2, false]];
+  assert.deepEqual(await play(speech, ['Hey Cleo, stop'], 'Jinx'), ['check']);
+  assert.deepEqual(await play(speech, ['Hey Jinx, stop'], 'Cleo'), ['check']);
+  assert.deepEqual(await play([[1, false], [5, true], [2, false]], ['Jinx, open', 'Hey Jinks, open it'], 'Jinx'), ['check', 'wake', 'check', 'do: open it']);
+});
+
+test('Vexa responds to her name and ignores the other characters', async () => {
+  const speech = [[1, false], [1, true], [2, false]];
+  for (const name of ['Hey Vexa', 'Veksa']) {
+    assert.deepEqual(await play(speech, [name + ', stop'], 'Vexa'), ['check', 'wake', 'do: stop']);
+  }
+  for (const name of ['Hey Jinx', 'Hey Cleo', 'Hey Alexa']) {
+    assert.deepEqual(await play(speech, [name + ', stop'], 'Vexa'), ['check']);
+  }
+});
+
 test('silence is never checked', async () => assert.deepEqual(await play([[10, false]], []), []));
 test('typing and fan noise are never checked', async () => assert.deepEqual(await play([[1, false], [.5, 'noise'], [1, false], [6, 'noise'], [2, false]], []), []));
 test('name and request in one breath', async () => assert.deepEqual(await play([[1, false], [1.5, true], [2, false]], ['Hey Cleo, open my directory.']), ['check', 'wake', 'do: open my directory.']));

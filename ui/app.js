@@ -195,7 +195,7 @@ function answerApproval(ok) {
 function hushOnly() { stopListening(); cleo.hush(); Speech.stop(); pending.clear(); }
 // Only a clear yes counts; anything else is asked again.
 function answerInWords(text) {
-  const t = text.toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\b(cleo|clio|please|thanks|thank you)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const t = text.toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\b(cleo|clio|jinx|jinks|janks|vexa|vexo|vexu|veksa|please|thanks|thank you)\b/g, ' ').replace(/\s+/g, ' ').trim();
   const doIt = `${approval.verb || 'open'} it`; // "open it" must not approve closing
   if (t === doIt || t === `yes ${doIt}` || /^(yes|yeah|yep|yup|sure|go ahead|do it|yes (yes|sure|go ahead|do it))$/.test(t)) answerApproval(true);
   else if (/^(no|nope|nah|don't|do not|cancel|stop|never mind)\b/.test(t)) answerApproval(false);
@@ -255,7 +255,7 @@ cleo.onHearing((m) => {
 $('mic').addEventListener('click', listen);
 
 // ---------- "Hey Cleo" ----------
-function useWake(on) { $('mic').classList.toggle('wake', on); Wake.enable(on); }
+function useWake(on) { $('mic').classList.toggle('wake', on); Wake.enable(on, config.character); }
 Wake.setup({
   transcribe: (id, samples, warm) => cleo.transcribe(id, samples, warm),
   blocked: () => Mic.active || hearing > 0 || Speech.busy || pending.size > 0,
@@ -345,12 +345,36 @@ $('cleo').addEventListener('lostpointercapture', () => {
 });
 
 // ---------- settings ----------
-function applySize(s) { config = s; Speech.setVolume(s.volume); useWake(s.wake); Character.setGlasses(s.glasses); Character.setEnergy(s.energy); for (const k of ['width', 'height', 'top']) document.documentElement.style.setProperty(`--${k}`, `${s.layout[k]}px`); }
-cleo.onSettings(applySize);
+function applySettings(s) {
+  config = s;
+  Character.setCharacter(s.character);
+  $('cleo').setAttribute('aria-label', s.character);
+  document.querySelector('#settings h1').textContent = `${s.character.toUpperCase()}//SETTINGS`;
+  $('restart').textContent = `Restart ${s.character}`;
+  $('quit').textContent = `Stop ${s.character}`;
+  $('icons').setAttribute('aria-label', s.character + "'s controls");
+  $('query').placeholder = `Ask ${s.character}…`;
+  $('query').setAttribute('aria-label', 'Ask ' + s.character);
+  Speech.setVolume(s.volume);
+  useWake(s.wake);
+  Character.setGlasses(s.glasses);
+  Character.setEnergy(s.energy);
+  for (const k of ['width', 'height', 'top']) document.documentElement.style.setProperty(`--${k}`, `${s.layout[k]}px`);
+}
+cleo.onSettings(applySettings);
+function showWakeLabel() {
+  $('wakeLabel').textContent = `Listen for “Hey ${$('character').value}”`;
+}
+$('character').addEventListener('change', () => {
+  showWakeLabel();
+  $('glasses').checked = $('character').value === 'Vexa' ? config.vexaGlasses : config.sharedGlasses;
+});
 async function openSettings() {
   textBox(false);
   config = await cleo.getSettings();
   const fill = (id, options, value) => $(id).replaceChildren(...Object.entries(options).map(([v, label]) => new Option(label, v, false, v === value)));
+  $('character').replaceChildren(...config.characters.map(name => new Option(name, name, false, name === config.character)));
+  showWakeLabel();
   fill('model', config.models, config.model);
   fill('voice', config.voices, config.voice);
   fill('size', config.sizes, config.size);
@@ -367,13 +391,13 @@ async function openSettings() {
 }
 $('gear').addEventListener('click', () => ($('settings').hidden ? openSettings() : ($('settings').hidden = true)));
 $('cancel').addEventListener('click', () => { $('settings').hidden = true; });
+$('restart').addEventListener('click', () => cleo.restart());
+$('quit').addEventListener('click', () => cleo.quit());
 $('settings').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
-    config = await cleo.setSettings({ key: $('key').value, model: $('model').value, voice: $('voice').value, size: $('size').value, energy: $('energy').value, speech: $('speech').checked, volume: $('volume').value / 100, wake: $('wake').checked, glasses: $('glasses').checked });
-    Speech.setVolume(config.volume);
-    useWake(config.wake);
-    Character.setGlasses(config.glasses); Character.setEnergy(config.energy);
+    config = await cleo.setSettings({ character: $('character').value, key: $('key').value, model: $('model').value, voice: $('voice').value, size: $('size').value, energy: $('energy').value, speech: $('speech').checked, volume: $('volume').value / 100, wake: $('wake').checked, glasses: $('glasses').checked });
+    applySettings(config);
     $('key').value = '';
     $('settings').hidden = true;
     speakLine('[happy] Got it. Signal is looking good.');
@@ -381,7 +405,7 @@ $('settings').addEventListener('submit', async (e) => {
 });
 
 cleo.getSettings().then((s) => {
-  applySize(s);
+  applySettings(s);
   speakLine(s.hasKey ? "[smug] Hey, you. I'm online. What are we getting into tonight?"
-    : "[happy] Hey, I'm Cleo. I've got the looks and the voice. Now add your API key in my settings, and I'll have the brain to match.");
+    : `[happy] Hey, I'm ${s.character}. I've got the looks and the voice. Now add your API key in my settings, and I'll have the brain to match.`);
 });

@@ -1,5 +1,5 @@
 // Lets her move on request: "Cleo, jump".
-const NAMES = { jump: 'jump', fix_button: 'button', toss_hair: 'hair', take_off_glasses: 'glasses_off', put_on_glasses: 'glasses_on', get_smaller: 'smaller', get_bigger: 'bigger' };
+const NAMES = { jump: 'jump', close_button: 'button', toss_hair: 'hair', take_off_glasses: 'glasses_off', put_on_glasses: 'glasses_on', get_smaller: 'smaller', get_bigger: 'bigger' };
 
 const gestureTool = (play) => ({
   name: 'gesture',

@@ -1,6 +1,6 @@
 // Cleo's rig: a painted portrait bent by a shader for breathing, hair, head turns,
 // brows and gaze. The mouth and eyelids are repainted on top. Below the neck she is a
-// strip of film: doing up her shirt button, or lifting a hand to take her glasses off.
+// strip of film: lifting a hand to take her glasses off.
 // A raised hand is also drawn on its own, so it can pass in front of face and glasses.
 // All coordinates are pixels in the portrait.
 const Character = (() => {
@@ -17,7 +17,7 @@ const Character = (() => {
 
   const VERT = 'attribute vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }';
   const FRAG = `precision highp float;
-uniform sampler2D art, from, to, hairA, hairB, glass, hand; uniform float worn, loose, raised; uniform vec3 hang; uniform vec2 view, gaze, brow, turn, swing; uniform float t, unit, roll, blend;
+uniform sampler2D art, from, to, hairA, hairB, glass, hand, popped; uniform float undone, worn, loose, raised; uniform vec3 hang; uniform vec2 view, gaze, turn, swing; uniform vec3 brow; uniform vec2 body; uniform float t, unit, roll, blend;
 uniform vec3 cloth; uniform float stretch, artH;
 const vec4 FACE = vec4(${FACE.x}., ${FACE.y}., ${FACE.x + FACE.w}., ${FACE.y + FACE.h}.);
 const vec2 SIZE = vec2(${W}., ${H}.);
@@ -30,6 +30,9 @@ vec2 source(vec2 p){
   // Idle sway and breathing: shoulders and chest rise, the waist barely moves.
   p.x -= sin(t * .8) * 4. * (1. - p.y / 1000.);
   p.y += sin(t * 1.7) * 3.2 * (1. - .8 * smoothstep(560., 900., p.y));
+  // She leans from the waist, and her shoulders lift or drop with the sleeves following.
+  p.x -= body.x * (1. - smoothstep(420., 1000., p.y));
+  p.y += body.y * (blob(p, vec2(262., 585.), vec2(105., 125.)) + blob(p, vec2(778., 585.), vec2(105., 125.)) + .5 * (blob(p, vec2(215., 780.), vec2(80., 120.)) + blob(p, vec2(825., 780.), vec2(80., 120.))));
   // Hair: slow waves run down it, and it swings after her head and body move.
   // The map is stronger towards the tips and zero on skin and clothes.
   vec2 m = p / vec2(SIZE.x, SIZE.y);
@@ -40,7 +43,9 @@ vec2 source(vec2 p){
   p -= (wave * gust + vec2(swing.x, swing.y) + vec2(side * abs(swing.y) * .35, 0.)) * w;
   // Folded forearms and sleeves bob after a landing.
   p.y -= swing.y * .3 * (blob(p, vec2(225., 900.), vec2(110., 90.)) + blob(p, vec2(820., 900.), vec2(110., 90.)));
-  p.y -= swing.y * .32 * (blob(p, vec2(408., 522.), vec2(32., 42.)) + blob(p, vec2(634., 522.), vec2(32., 42.))); // collar tips flick
+  // She wears her collar wide open: both wings lean outwards, their tips the furthest.
+  float wing = blob(p, vec2(402., 468.), vec2(80., 58.)) - blob(p, vec2(637., 468.), vec2(80., 58.));
+  p += vec2(wing * (34. + 24. * smoothstep(430., 510., p.y)), -abs(wing) * 13.);
   // Cloth and fingers near the button: x spreads or closes it, y lifts both hands,
   // z moves one hand against the other.
   float near = blob(p, vec2(525., 815.), vec2(90., 60.)), hands = blob(p, vec2(440., 855.), vec2(75., 60.)), other = blob(p, vec2(605., 855.), vec2(75., 60.));
@@ -54,7 +59,7 @@ vec2 source(vec2 p){
   // The face shifts further than the hair around it, which reads as depth.
   p -= turn * vec2(7., 5.) * blob(p, vec2(${MID}, 300.), vec2(95., 105.));
   float bl = blob(p, vec2(470., 232.), vec2(36., 13.)), br = blob(p, vec2(569., 232.), vec2(36., 13.));
-  p.y += brow.x * (bl + br) + brow.y * (bl * (p.x - 470.) - br * (p.x - 569.)) * .09;
+  p.y += brow.x * (bl + br) + brow.y * (bl * (p.x - 470.) - br * (p.x - 569.)) * .09 + brow.z * br; // z lifts one brow on its own
   p -= gaze * (blob(p, vec2(455., 262.), vec2(19., 14.)) + blob(p, vec2(584., 262.), vec2(19., 14.)));
   return p;
 }
@@ -66,6 +71,9 @@ vec4 skin(vec2 p){
   if (q.x > FACE.x && q.y > FACE.y && q.x < FACE.z && q.y < FACE.w) return texture2D(art, at);
   vec2 low = vec2(at.x, (q.y - ${CUT}.) / (artH - ${CUT}.));
   vec4 arms = mix(texture2D(from, low), texture2D(to, low), blend);
+  // The open button is laid over whichever drawing is showing.
+  vec2 b = smoothstep(vec2(468., 742.), vec2(480., 754.), q) * (1. - smoothstep(vec2(582., 827.), vec2(594., 835.), q));
+  arms = mix(arms, texture2D(popped, low), b.x * b.y * undone);
   return mix(texture2D(art, at), arms, smoothstep(${CUT + 2}., ${CUT + 20}., q.y));
 }
 vec4 look(vec2 p){
@@ -104,8 +112,7 @@ void main(){
   // Clips are lists of [film frame, seconds, bold]. Bold steps are big, so they blend
   // into the next drawing; all other frames are shown whole, never see-through.
   const run = (a, b, s) => Array.from({ length: Math.abs(b - a) + 1 }, (_, i) => [a + Math.sign(b - a) * i, s]);
-  // She notices the open button, uncrosses her arms, does it up and goes back.
-  const POPPED = 1, HOLD = 16, LOOSE = 30, BUTTON = [[POPPED, .75], [2, .085, 1], [3, .085, 1], ...run(4, 15, .036), [HOLD, 1.7], ...run(17, 28, .036), [29, .085, 1], [LOOSE, .085, 1]];
+  const POPPED = 1, LOOSE = 30; // the drawing with her button open, and her arms loosening
   // Glasses off: the hand rises (31 to 42), takes them, lowers them out of sight (43)
   // and returns. Putting them on is the same clip backwards.
   const LOW = 31, FACED = 42, AWAY = 43, FRAMES = 44;
@@ -116,7 +123,9 @@ void main(){
 
   let canvas, art, gl, u, face, fx, eyes;
   let film = [], reel = [], textures = {}; // film: { image, alpha, hair }, reel: { art, hair }
-  let clip = null, at = 0, since = 0, glance = 0; // clip playing, step in it, seconds on that step, how far she looks down
+  let clip = null, at = 0, since = 0, glance = 0, quirk = 0, grin = 0; // clip playing, step in it, seconds on that step; looking down, one brow up, smirking at you
+  const body = { x: 0, y: 0, vx: 0, vy: 0 }; let popNext = false; // her lean and shoulders, as springs; her shirt jolts when she lands
+  let undone = false, kept = false, popAt = -9, noticed = false; // button open, closed on request (then it stays so), last jolt, whether she looks down at it
   let hands = [], fingers = []; // raised-hand pictures and their textures
   const now = () => (clip ? clip[at][0] : 0);
   let energy = ENERGY.normal, hops = 0, jumpAt = -9, tossAt = -9, nextIdle = 14, busy = () => false;
@@ -156,8 +165,8 @@ void main(){
     textures.art = load(art);
     textures.glass = load(drawGlasses(true)); textures.held = load(drawGlasses(false));
     fingers = hands.map(load);
-    ['art', 'from', 'to', 'hairA', 'hairB', 'glass', 'hand'].forEach((n, i) => gl.uniform1i(gl.getUniformLocation(program, n), i));
-    u = Object.fromEntries(['view', 't', 'unit', 'roll', 'turn', 'gaze', 'brow', 'swing', 'blend', 'cloth', 'stretch', 'artH', 'worn', 'loose', 'raised', 'hang'].map((n) => [n, gl.getUniformLocation(program, n)]));
+    ['art', 'from', 'to', 'hairA', 'hairB', 'glass', 'hand', 'popped'].forEach((n, i) => gl.uniform1i(gl.getUniformLocation(program, n), i));
+    u = Object.fromEntries(['view', 't', 'unit', 'roll', 'turn', 'gaze', 'brow', 'swing', 'body', 'blend', 'cloth', 'stretch', 'artH', 'undone', 'worn', 'loose', 'raised', 'hang'].map((n) => [n, gl.getUniformLocation(program, n)]));
   }
 
   // Slim dark frames. A layer of their own, so she can blink behind them.
@@ -220,13 +229,17 @@ void main(){
 
   // ---------- gestures ----------
   function gesture(name) {
-    if (name === 'jump') { if (clock - jumpAt > 1.2) { jumpAt = clock; hops = Math.random() < energy[3] ? 1 + Math.floor(Math.random() * (energy[4] - 1)) : 0; } }
+    if (name === 'jump') { if (clock - jumpAt > 1.2) { jumpAt = clock; popNext = true; hops = Math.random() < energy[3] ? 1 + Math.floor(Math.random() * (energy[4] - 1)) : 0; } }
     else if (name === 'hair') tossAt = clock;
-    else if (name === 'button' && film.length === FRAMES) {
-      if (clip) return; // finish the current one first
-      play(BUTTON);
-    } else return;
+    else if (name === 'button') { undone = false; kept = true; }
+    else return;
     nextIdle = clock + energy[0] + Math.random() * (energy[1] - energy[0]);
+  }
+
+  // A landing jolts her shirt: the first one pops the button, which then stays open.
+  function jolt() {
+    if (kept || clip || film.length !== FRAMES) return;
+    noticed = !undone; undone = true; popAt = clock;
   }
 
   function play(steps) { clip = steps; at = 0; since = 0; }
@@ -240,7 +253,7 @@ void main(){
     while (clip && since >= clip[at][1]) {
       since -= clip[at][1];
       if (++at < clip.length) continue;
-      if (clip !== BUTTON) wearing = clip === ON;
+      wearing = clip === ON;
       clip = null; at = 0;
     }
   }
@@ -369,12 +382,14 @@ void main(){
     const dt = Math.min(.1, (ms - last) / 1000), t = clock = ms / 1000;
     last = ms;
     const ease = (rate) => 1 - Math.exp(-rate * dt);
-    const m = MOODS[mood];
+    // When it pops she looks down at it, then up at you with a smirk.
+    const e = t - popAt, smirk = noticed && e > 1.5 && e < 3.2;
+    const m = MOODS[smirk && mood === 'neutral' ? 'smug' : mood];
     for (const k of Object.keys(m)) if (k !== 'own') cur[k] += (m[k] - cur[k]) * ease(7);
 
     if (t > nextIdle) {
       if (busy()) nextIdle = t + 6;
-      else { const x = Math.random(); gesture(x < energy[2] ? 'jump' : x < (1 + energy[2]) / 2 ? 'button' : 'hair'); }
+      else { const x = Math.random(); gesture(x < energy[2] ? 'jump' : 'hair'); }
     }
     moveArms(dt);
     const box = canvas.getBoundingClientRect(), css = box.width / (W + PAD * 2);
@@ -382,8 +397,10 @@ void main(){
     if (cur.look > .1) { gx += (.7 - gx) * cur.look; gy += (-.8 - gy) * cur.look; }
     if (cur.look < -.1) { gx += (-.7 - gx) * -cur.look; gy += (.6 - gy) * -cur.look; }
     const shown = now();
-    glance += ((clip === BUTTON && shown <= HOLD && (at || since > .15) ? 1 : 0) - glance) * ease(7);
-    gx *= 1 - glance; gy += (1.25 - gy) * glance;
+    glance += ((noticed && e > .15 && e < 1.5 ? 1 : 0) - glance) * ease(7);
+    quirk += ((noticed && e > .3 && e < 3.2 ? 1 : 0) - quirk) * ease(9);
+    grin += ((smirk ? 1 : 0) - grin) * ease(8);
+    gx *= (1 - glance) * (1 - grin); gy *= 1 - grin; gy += (1.25 - gy) * glance;
     const mouth = mouthSource();
     if (mouth.open > .02) lastSound = t;
     const talking = t - lastSound < .45;
@@ -395,9 +412,10 @@ void main(){
 
     // Hair is a loose spring pulled by the head, the jump and a toss.
     if (hops && t - jumpAt > .72) { hops--; jumpAt = t - .2; } // straight from landing into the next hop
+    if (popNext && !hops && t - jumpAt > .68) { popNext = false; jolt(); } // on the last landing
     const jump = hop(t - jumpAt), toss = (t - tossAt) / .7;
     const tossing = toss >= 0 && toss < 1 ? Math.sin(toss * Math.PI * 2) : 0;
-    const pullX = -(cur.hx - lastHx) / dt * 9 - tossing * 40, pullY = Math.max(-60, Math.min(60, (jump.y - lastHop) / dt * .11));
+    const pullX = -(cur.hx - lastHx) / dt * 9 - tossing * 40 - body.vx * .35, pullY = Math.max(-60, Math.min(60, (jump.y - lastHop) / dt * .11));
     lastHx = cur.hx; lastHop = jump.y;
     for (let i = 0; i < 4; i++) {
       const h = dt / 4;
@@ -417,7 +435,7 @@ void main(){
     const [, secs, bold] = clip?.[at] || [], a = reel[shown], z = reel[clip?.[at + 1]?.[0] || 0];
     const blend = bold ? Math.max(0, 1 - (secs - since) / .035) : 0;
     use(1, a.art); use(2, z.art); use(3, a.hair); use(4, z.hair); const spec = holdGlasses();
-    use(5, spec.loose ? textures.held : textures.glass); use(6, fingers[shown - LOW] || textures.held); use(0, textures.art);
+    use(5, spec.loose ? textures.held : textures.glass); use(6, fingers[shown - LOW] || textures.held); use(7, (reel[POPPED] || a).art); use(0, textures.art);
     gl.uniform1f(u.worn, spec.worn); gl.uniform1f(u.loose, spec.loose); gl.uniform3f(u.hang, ...spec.hang);
     gl.uniform1f(u.raised, fingers[shown - LOW] ? 1 - blend : 0);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, FACE.x, FACE.y, gl.RGBA, gl.UNSIGNED_BYTE, face);
@@ -425,17 +443,25 @@ void main(){
     gl.uniform1f(u.unit, (W + PAD * 2) / px);
     gl.uniform1f(u.t, t);
     gl.uniform1f(u.blend, blend);
-    // The cloth gives as the button pops; then her fingers work it through and pull it snug.
-    const pop = shown === POPPED ? Math.exp(-since * 6) * Math.cos(since * 24) : 0, held = shown === HOLD ? since : 0;
-    const work = held > .1 && held < 1.1 ? Math.sin((held - .1) * Math.PI) : 0, snug = held > 1.1 ? Math.sin((held - 1.1) / .6 * Math.PI) : 0;
-    gl.uniform3f(u.cloth, pop * 6 - snug * 3, snug * 5 + work * 1.5, work * 4 * Math.sin(held * 17));
+    const pop = e < 1.5 ? Math.exp(-e * 6) * Math.cos(e * 24) : 0; // the cloth gives as the button pops
+    gl.uniform3f(u.cloth, noticed ? pop * 6 : 0, 0, 0);
+    gl.uniform1f(u.undone, undone ? 1 : 0);
+    // The rest of her reacts too: a startled shrug, then a lean to look.
+    const startled = e < .3 ? (noticed ? 1 : .5) : 0;
+    const leanTo = startled * -12 + glance * 9 - grin * 7, liftTo = startled * 20;
+    for (let i = 0; i < 4; i++) {
+      const h = dt / 4;
+      body.vx += ((leanTo - body.x) * 110 - body.vx * 11) * h; body.x += body.vx * h;
+      body.vy += ((liftTo - body.y) * 190 - body.vy * 12) * h; body.y += body.vy * h;
+    }
+    gl.uniform2f(u.body, body.x, body.y);
     gl.uniform1f(u.stretch, jump.stretch);
     gl.uniform1f(u.artH, art.height);
     gl.uniform2f(u.swing, Math.max(-34, Math.min(34, swing.x)), Math.max(-34, Math.min(34, swing.y)));
-    gl.uniform1f(u.roll, tossing * .05 + cur.hx * .02 + cur.roll + Math.sin(t * .6) * .006);
+    gl.uniform1f(u.roll, tossing * .05 + cur.hx * .02 + cur.roll + (glance - grin) * .03 + Math.sin(t * .6) * .006);
     gl.uniform2f(u.turn, cur.hx, cur.hy);
     gl.uniform2f(u.gaze, gx * 5, gy * 3);
-    gl.uniform2f(u.brow, cur.raise, cur.tilt);
+    gl.uniform3f(u.brow, cur.raise, cur.tilt, quirk * 8);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

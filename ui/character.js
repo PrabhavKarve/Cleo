@@ -7,12 +7,14 @@ const Character = (() => {
   const FACE = { x: 395, y: 205, w: 250, h: 200 }; // the part repainted each frame
   const MID = 519.5;                               // the face's line of symmetry
   const SKIN = '#fde8d3';
+  const GLASS = { x: 390, y: 222, w: 260, h: 90 }; // where her glasses sit
 
   const VERT = 'attribute vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }';
   const FRAG = `precision highp float;
-uniform sampler2D art, from, to, hairA, hairB; uniform vec2 view, gaze, brow, turn, swing; uniform float t, unit, roll, blend, stretch, artH;
+uniform sampler2D art, from, to, hairA, hairB, glass; uniform float worn; uniform vec2 view, gaze, brow, turn, swing; uniform float t, unit, roll, blend, stretch, artH;
 const vec4 FACE = vec4(${FACE.x}., ${FACE.y}., ${FACE.x + FACE.w}., ${FACE.y + FACE.h}.);
 const vec2 SIZE = vec2(${W}., ${H}.);
+vec2 rigid; // where a point sits on the head before the face itself moves
 float blob(vec2 p, vec2 c, vec2 r){ vec2 d = (p - c) / r; return exp(-dot(d, d)); }
 vec2 source(vec2 p){
   p.y = SIZE.y - (SIZE.y - p.y) / stretch; // crouching and springing up
@@ -32,6 +34,7 @@ vec2 source(vec2 p){
   vec2 pivot = vec2(${MID}, 440.), d = p - pivot;
   float a = -roll * h, c = cos(a), s = sin(a);
   p = pivot + mat2(c, s, -s, c) * d - turn * vec2(7., 5.) * h;
+  rigid = p - turn * vec2(7., 5.) * .85;
   // The face shifts further than the hair around it, which reads as depth.
   p -= turn * vec2(7., 5.) * blob(p, vec2(${MID}, 300.), vec2(95., 105.));
   float bl = blob(p, vec2(470., 232.), vec2(36., 13.)), br = blob(p, vec2(569., 232.), vec2(36., 13.));
@@ -39,13 +42,20 @@ vec2 source(vec2 p){
   p -= gaze * (blob(p, vec2(455., 262.), vec2(19., 14.)) + blob(p, vec2(584., 262.), vec2(19., 14.)));
   return p;
 }
-vec4 look(vec2 p){
+vec4 skin(vec2 p){
   vec2 q = source(p);
   if (q.x < 0. || q.y < 0. || q.x > SIZE.x || q.y > artH) return vec4(0.);
   vec2 at = q / vec2(SIZE.x, artH);
   // The live face is only painted into the main picture.
   if (q.x > FACE.x && q.y > FACE.y && q.x < FACE.z && q.y < FACE.w) return texture2D(art, at);
   return mix(texture2D(from, at), texture2D(to, at), blend);
+}
+vec4 look(vec2 p){
+  vec4 c = skin(p);
+  vec2 g = (rigid - vec2(${GLASS.x}., ${GLASS.y}.)) / vec2(${GLASS.w}., ${GLASS.h}.);
+  if (g.x < 0. || g.y < 0. || g.x > 1. || g.y > 1.) return c;
+  vec4 lens = texture2D(glass, g) * worn;
+  return lens + c * (1. - lens.a);
 }
 void main(){
   vec2 p = vec2(gl_FragCoord.x, view.y - gl_FragCoord.y) * unit - ${PAD}.;
@@ -67,7 +77,7 @@ void main(){
 
   // Frames of each arm gesture: [painting, seconds to blend in, seconds to stay].
   const GESTURES = {
-    collar: () => [['collar_mid', .08, .09], ['collar', .09, 1.5 + Math.random()], ['collar_mid', .09, .09], ['base', .1, 0]],
+    collar: () => [['collar_mid', .08, .09], ['collar', .09, 1.3 + Math.random() * .6], ['lapel', .1, 1.2 + Math.random() * .6], ['collar_mid', .09, .09], ['base', .1, 0]],
     fold: () => [['fold_mid', .08, .09], ['fold', .09, 7 + Math.random() * 6], ['fold_mid', .09, .09], ['base', .1, 0]],
   };
 
@@ -75,7 +85,7 @@ void main(){
   let paintings = {}, textures = {}; // name -> { image, alpha, hair }, name -> { art, hair }
   let queue = [], from = 'base', to = 'base', blend = 1, stay = 0, step = null;
   let jumpAt = -9, tossAt = -9, nextIdle = 14, busy = () => false;
-  const swing = { x: 0, y: 0, vx: 0, vy: 0 }; let lift = 0, lastHx = 0, lastHop = 0, clock = 0;
+  const swing = { x: 0, y: 0, vx: 0, vy: 0 }; let glasses = true, worn = 1, lift = 0, lastHx = 0, lastHop = 0, clock = 0;
   const cur = { ...MOODS.neutral, hx: 0, hy: 0, open: 0, wide: 0, round: 0, drawn: 0 };
   let mood = 'neutral', cursor = { x: 0, y: 0 }, last = 0, lastSound = -9;
   let nextBlink = 2, blinkAt = -1;
@@ -110,8 +120,41 @@ void main(){
       art: texture(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.image)),
       hair: texture(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.hair)),
     }]));
-    ['art', 'from', 'to', 'hairA', 'hairB'].forEach((n, i) => gl.uniform1i(gl.getUniformLocation(program, n), i));
-    u = Object.fromEntries(['view', 't', 'unit', 'roll', 'turn', 'gaze', 'brow', 'swing', 'blend', 'stretch', 'artH'].map((n) => [n, gl.getUniformLocation(program, n)]));
+    textures.glass = texture(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, drawGlasses()));
+    ['art', 'from', 'to', 'hairA', 'hairB', 'glass'].forEach((n, i) => gl.uniform1i(gl.getUniformLocation(program, n), i));
+    u = Object.fromEntries(['view', 't', 'unit', 'roll', 'turn', 'gaze', 'brow', 'swing', 'blend', 'stretch', 'artH', 'worn'].map((n) => [n, gl.getUniformLocation(program, n)]));
+  }
+
+  // Slim dark frames. A layer of their own, so she can blink behind them.
+  function drawGlasses() {
+    const k = 2, c = layer(GLASS.w * k, GLASS.h * k), g = c.getContext('2d');
+    g.scale(k, k); g.translate(MID - GLASS.x, -GLASS.y);
+    g.lineCap = g.lineJoin = 'round';
+    const lens = new Path2D('M19 243 C19 238 23 236.5 30 236 L96 234 C108 233.5 114 236 113 244 L109 274 C107 287 98 293 82 293.5 L52 293.5 C34 293.5 26 287 23 272 Z');
+    const top = new Path2D('M19.5 246 C19 238 23 236.5 30 236 L96 234 C108 233.5 114 236 112.6 247');
+    for (const s of [-1, 1]) {
+      g.save(); g.scale(s, 1);
+      g.save(); g.translate(0, 3); g.strokeStyle = 'rgba(150,80,50,.2)'; g.lineWidth = 3.5; g.stroke(lens); g.restore(); // shadow on her skin
+      g.fillStyle = 'rgba(150,205,255,.07)'; g.fill(lens);
+      g.strokeStyle = '#1c181d'; g.lineWidth = 2.6; g.stroke(lens);
+      g.lineWidth = 5; g.stroke(top); // heavier along the brow
+      g.beginPath(); g.moveTo(112, 242); g.lineTo(121, 241); g.lineWidth = 5; g.stroke(); // hinge, then hidden by her hair
+      g.strokeStyle = 'rgba(255,255,255,.4)'; g.lineWidth = 1.1;
+      g.beginPath(); g.moveTo(36, 235); g.lineTo(92, 233.4); g.stroke();
+      g.restore();
+      g.save(); g.scale(s, 1); g.clip(lens); g.scale(s, 1); // glare leans the same way on both sides
+      g.fillStyle = 'rgba(255,255,255,.15)';
+      const x = s * 66 + 22;
+      g.beginPath(); g.moveTo(x, 230); g.lineTo(x + 17, 230); g.lineTo(x - 17, 298); g.lineTo(x - 34, 298); g.fill();
+      g.beginPath(); g.moveTo(x + 23, 230); g.lineTo(x + 28, 230); g.lineTo(x - 6, 298); g.lineTo(x - 11, 298); g.fill();
+      g.restore();
+    }
+    g.strokeStyle = '#1c181d'; g.lineWidth = 3.4; // bridge
+    g.beginPath(); g.moveTo(-20, 252); g.quadraticCurveTo(0, 243, 20, 252); g.stroke();
+    // The loose strand across her face falls in front of them.
+    g.globalCompositeOperation = 'destination-out'; g.translate(-MID, 0); g.lineWidth = 6.5; g.strokeStyle = 'rgba(0,0,0,.9)';
+    g.beginPath(); g.moveTo(480, 222); g.lineTo(469, 255); g.lineTo(459.5, 277); g.lineTo(447, 300); g.stroke();
+    return c;
   }
 
   // Which pixels are hair, by colour, and how freely each may move: nothing at
@@ -308,7 +351,9 @@ void main(){
     if (canvas.width !== px || canvas.height !== py) { canvas.width = px; canvas.height = py; }
     gl.viewport(0, 0, px, py);
     const use = (unit, id) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, id); };
-    use(1, textures[from].art); use(2, textures[to].art); use(3, textures[from].hair); use(4, textures[to].hair); use(0, textures.base.art);
+    use(1, textures[from].art); use(2, textures[to].art); use(3, textures[from].hair); use(4, textures[to].hair); use(5, textures.glass); use(0, textures.base.art);
+    worn += ((glasses ? 1 : 0) - worn) * ease(9);
+    gl.uniform1f(u.worn, worn);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, FACE.x, FACE.y, gl.RGBA, gl.UNSIGNED_BYTE, face);
     gl.uniform2f(u.view, px, py);
     gl.uniform1f(u.unit, (W + PAD * 2) / px);
@@ -352,6 +397,7 @@ void main(){
       mood = name;
     },
     gesture,
+    setGlasses(on) { glasses = on; },
     setBusy(fn) { busy = fn; }, // no idle gestures while she is needed
     lookAt(p) { cursor = p; },
     setMouthSource(fn) { mouthSource = fn; },

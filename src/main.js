@@ -40,7 +40,7 @@ const writeJson = (name, data) => fs.writeFileSync(file(name), JSON.stringify(da
 
 let settings;
 function loadSettings() {
-  settings = { model: DEFAULT_MODEL, voice: 'af_bella', speech: true, volume: .4, wake: true, size: 'medium', corner: null, openaiKey: null, places: { 'P drive': 'P:\\' }, nicknames: { 'P drive': ['my directory', 'personal directory'] }, ...readJson('settings.json', {}) };
+  settings = { model: DEFAULT_MODEL, voice: 'af_bella', speech: true, volume: .4, wake: true, glasses: true, size: 'medium', corner: null, openaiKey: null, places: { 'P drive': 'P:\\' }, nicknames: { 'P drive': ['my directory', 'personal directory'] }, ...readJson('settings.json', {}) };
   if (!MODELS[settings.model]) settings.model = DEFAULT_MODEL;
   if (!VOICES[settings.voice]) settings.voice = 'af_bella';
   if (!(settings.volume >= 0 && settings.volume <= 1)) settings.volume = .4;
@@ -54,7 +54,7 @@ function apiKey() {
 }
 // The key itself never goes to the UI, only whether one exists.
 const publicSettings = () => ({
-  model: settings.model, voice: settings.voice, speech: settings.speech, volume: settings.volume, wake: settings.wake, size: settings.size, layout: layout(),
+  model: settings.model, voice: settings.voice, speech: settings.speech, volume: settings.volume, wake: settings.wake, glasses: settings.glasses, size: settings.size, layout: layout(),
   sizes: Object.fromEntries(Object.entries(SIZES).map(([k, { label }]) => [k, label])),
   hasKey: Boolean(settings.openaiKey || process.env.OPENAI_API_KEY), models: MODELS, voices: VOICES,
 });
@@ -158,6 +158,7 @@ function trayMenu() {
     { label: 'Show / hide', click: toggle },
     { label: 'Back to corner', click: () => { settings.corner = null; saveSettings(); win.setBounds(placement()); } },
     { label: 'Size', submenu: Object.entries(SIZES).map(([key, { label }]) => ({ label, type: 'radio', checked: settings.size === key, click: () => resize(key) })) },
+    { label: 'Glasses', type: 'checkbox', checked: settings.glasses, click: (item) => { settings.glasses = item.checked; saveSettings(); send('settings', publicSettings()); } },
     { label: 'Listen for "Hey Cleo"', type: 'checkbox', checked: settings.wake, click: (item) => { settings.wake = item.checked; saveSettings(); send('settings', publicSettings()); } },
     { type: 'separator' },
     { label: 'Settings', click: () => { summon(); send('open-settings'); } },
@@ -266,7 +267,7 @@ function wireIpc() {
   ipcMain.handle('art', () => {
     const ui = path.join(__dirname, '..', 'ui');
     const read = (name) => { try { return fs.readFileSync(path.join(ui, 'poses', `${name}.webp`)); } catch { return null; } };
-    const poses = Object.fromEntries(['collar_mid', 'collar', 'fold_mid', 'fold'].map((n) => [n, read(n)]));
+    const poses = Object.fromEntries(['collar_mid', 'collar', 'lapel', 'fold_mid', 'fold'].map((n) => [n, read(n)]));
     const base = read('base');
     return base && Object.values(poses).every(Boolean) ? { base, poses } : { base: fs.readFileSync(path.join(ui, 'cleo.png')), poses: null };
   });
@@ -275,6 +276,7 @@ function wireIpc() {
     if (MODELS[patch.model]) settings.model = patch.model;
     if (VOICES[patch.voice]) settings.voice = patch.voice;
     if (typeof patch.speech === 'boolean') settings.speech = patch.speech;
+    if (typeof patch.glasses === 'boolean') settings.glasses = patch.glasses;
     if (typeof patch.wake === 'boolean') settings.wake = patch.wake;
     if (patch.volume >= 0 && patch.volume <= 1) settings.volume = Number(patch.volume);
     if (typeof patch.key === 'string' && patch.key.trim()) {
